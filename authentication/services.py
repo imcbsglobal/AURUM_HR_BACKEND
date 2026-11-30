@@ -1,0 +1,82 @@
+"""Response shaping and profile helpers shared across the role apps."""
+from clinics.models import ClinicProfile
+from candidates.models import CandidateProfile
+
+
+def profile_payload(user):
+    if hasattr(user, 'clinic_profile'):
+        profile = user.clinic_profile
+        return {
+            'clinic_name': profile.clinic_name,
+            'contact_name': profile.contact_name,
+            'phone': profile.phone,
+            'city': profile.city,
+            'is_verified': profile.is_verified,
+        }
+    if hasattr(user, 'candidate_profile'):
+        profile = user.candidate_profile
+        return {
+            'email': user.email,
+            'full_name': profile.full_name,
+            'phone': profile.phone,
+            'specialty': profile.specialty,
+            'experience_years': profile.experience_years,
+            'education': profile.education,
+            'skills': profile.skills,
+            'location': profile.location,
+            'summary': profile.summary,
+            'resume_name': profile.resume_name,
+            'resume_uploaded_at': profile.resume_uploaded_at,
+            'resume_url': profile.resume.url if profile.resume else '',
+            'resume_suggestions': profile.resume_suggestions,
+            'details_confirmed': profile.details_confirmed,
+            'is_complete': bool(profile.full_name and profile.phone and profile.specialty
+                                and profile.education and profile.details_confirmed),
+            'is_verified': profile.is_verified,
+        }
+    return None
+
+
+def user_payload(user):
+    return {
+        'id': user.id,
+        'username': user.username,
+        'email': user.email,
+        'name': user.display_name,
+        'role': user.effective_role,
+        'label': user.role_label,
+        'profile': profile_payload(user),
+        'avatar_url': user.avatar_url,
+        'email_verified': user.email_verified,
+        'is_staff': user.is_staff,
+        'is_superuser': user.is_superuser,
+    }
+
+
+def auth_payload(user, token, credentials=None):
+    payload = {'token': token.key, 'user': user_payload(user)}
+    if credentials:
+        payload['credentials'] = credentials
+    return payload
+
+
+def split_name(payload):
+    given = (payload.get('given_name') or '').strip()
+    family = (payload.get('family_name') or '').strip()
+    if given or family:
+        return given, family
+    first, _, last = (payload.get('name') or '').strip().partition(' ')
+    return first, last
+
+
+def ensure_profile(user, role, name=''):
+    if role == user.Role.CLINIC:
+        ClinicProfile.objects.get_or_create(
+            user=user,
+            defaults={'clinic_name': '', 'contact_name': name},
+        )
+    else:
+        CandidateProfile.objects.get_or_create(
+            user=user,
+            defaults={'full_name': name or user.display_name},
+        )

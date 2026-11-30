@@ -1,0 +1,32 @@
+"""Candidate profiles owned by the candidates app."""
+from django.conf import settings
+from django.db import models
+
+
+class CandidateProfile(models.Model):
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='candidate_profile'
+    )
+    full_name = models.CharField(max_length=120)
+    phone = models.CharField(max_length=24, blank=True)
+    specialty = models.CharField(max_length=80, blank=True)
+    registration_number = models.CharField(max_length=60, blank=True)
+    experience_years = models.PositiveSmallIntegerField(default=0)
+    education = models.TextField(blank=True)
+    skills = models.TextField(blank=True)
+    location = models.CharField(max_length=120, blank=True)
+    summary = models.TextField(blank=True)
+    resume = models.FileField(upload_to='resumes/', blank=True)
+    resume_name = models.CharField(max_length=200, blank=True)
+    resume_uploaded_at = models.DateTimeField(blank=True, null=True)
+    resume_suggestions = models.JSONField(default=dict, blank=True)
+    details_confirmed = models.BooleanField(default=False)
+    is_verified = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['full_name']
+        db_table = 'accounts_candidateprofile'
+
+    def __str__(self):
+        return self.full_name
