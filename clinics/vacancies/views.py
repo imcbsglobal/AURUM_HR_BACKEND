@@ -51,7 +51,7 @@ def vacancy_payload(vacancy):
     }
 
 
-def parse_vacancy(data, instance=None):
+def parse_vacancy(data, instance=None, *, clinic_verified=True):
     def value(field):
         if field in data:
             return data.get(field)
@@ -80,6 +80,11 @@ def parse_vacancy(data, instance=None):
     chosen_status = value('status') or Vacancy.Status.DRAFT
     if chosen_status not in Vacancy.Status.values:
         raise InputError('Choose a valid vacancy status.', 'status')
+    if chosen_status == Vacancy.Status.PUBLISHED and not clinic_verified:
+        raise InputError(
+            'Your clinic is not verified by AURUM. You can save drafts, but job details will not be visible to candidates until verified.',
+            'status',
+        )
 
     return {
         'title': title,
@@ -119,7 +124,7 @@ class ClinicVacancyListView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         try:
-            values = parse_vacancy(input_data(request))
+            values = parse_vacancy(input_data(request), clinic_verified=bool(profile.is_verified))
         except InputError as exc:
             return invalid_input(exc)
         vacancy = Vacancy.objects.create(clinic=profile, **values)
@@ -157,7 +162,11 @@ class ClinicVacancyDetailView(APIView):
         if denied:
             return denied
         try:
-            values = parse_vacancy(input_data(request), instance=vacancy)
+            values = parse_vacancy(
+                input_data(request),
+                instance=vacancy,
+                clinic_verified=bool(vacancy.clinic.is_verified),
+            )
         except InputError as exc:
             return invalid_input(exc)
         for field, value in values.items():
@@ -180,7 +189,10 @@ class CandidateVacancyListView(APIView):
         denied = candidate_only(request)
         if denied:
             return denied
-        queryset = Vacancy.objects.filter(status=Vacancy.Status.PUBLISHED).select_related('clinic')
+        queryset = (
+            Vacancy.objects.filter(status=Vacancy.Status.PUBLISHED, clinic__is_verified=True)
+            .select_related('clinic')
+        )
         city = request.query_params.get('city')
         specialty = request.query_params.get('specialty')
         if city:

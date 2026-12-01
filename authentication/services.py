@@ -12,6 +12,7 @@ def profile_payload(user):
             'phone': profile.phone,
             'city': profile.city,
             'is_verified': profile.is_verified,
+            'verification_status': profile.verification_status,
         }
     if hasattr(user, 'candidate_profile'):
         profile = user.candidate_profile

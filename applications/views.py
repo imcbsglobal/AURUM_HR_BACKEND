@@ -96,7 +96,10 @@ class CandidateApplyView(APIView):
             return denied
 
         vacancy = get_object_or_404(
-            Vacancy, pk=pk, status=Vacancy.Status.PUBLISHED
+            Vacancy.objects.select_related('clinic'),
+            pk=pk,
+            status=Vacancy.Status.PUBLISHED,
+            clinic__is_verified=True,
         )
         profile = getattr(request.user, 'candidate_profile', None)
         if not profile:

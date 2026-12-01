@@ -1,10 +1,13 @@
 """Clinic operations directory."""
+from rest_framework import status
 from django.contrib.auth import get_user_model
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from authentication.permissions import operations_only
+from authentication.validation import InputError, invalid_input, read_text
+from clinics.models import ClinicProfile
 
 User = get_user_model()
 
@@ -44,3 +47,34 @@ class OperationsClinicsView(APIView):
             if (payload := clinic_directory_payload(user)) is not None
         ]
         return Response({'clinics': clinics})
+
+
+class OperationsClinicVerificationView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, user_id):
+        denied = operations_only(request)
+        if denied:
+            return denied
+        try:
+            status_value = read_text(request.data or {}, 'status', max_length=20)
+        except InputError as exc:
+            return invalid_input(exc)
+        allowed = {
+            'Verified': ClinicProfile.Verification.VERIFIED,
+            'Pending': ClinicProfile.Verification.PENDING,
+            'Rejected': ClinicProfile.Verification.REJECTED,
+        }
+        if status_value not in allowed:
+            return Response(
+                {'detail': 'Status must be Verified, Pending, or Rejected.', 'code': 'invalid_status'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        user = User.objects.filter(id=user_id, role=User.Role.CLINIC).select_related('clinic_profile').first()
+        if user is None or not hasattr(user, 'clinic_profile'):
+            return Response({'detail': 'Clinic not found.', 'code': 'not_found'}, status=status.HTTP_404_NOT_FOUND)
+        profile = user.clinic_profile
+        profile.verification_status = allowed[status_value]
+        profile.is_verified = profile.verification_status == ClinicProfile.Verification.VERIFIED
+        profile.save(update_fields=['verification_status', 'is_verified'])
+        return Response(clinic_directory_payload(user))
