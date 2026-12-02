@@ -1,5 +1,6 @@
 import os
 from datetime import date, datetime
+from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
@@ -7,7 +8,7 @@ from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -79,9 +80,14 @@ def snapshot_cv(application, profile):
     if not profile.resume:
         return
     name = profile.resume_name or os.path.basename(profile.resume.name)
-    profile.resume.open('rb')
-    content = ContentFile(profile.resume.read(), name=os.path.basename(profile.resume.name))
-    profile.resume.close()
+    try:
+        if not profile.resume.storage.exists(profile.resume.name):
+            return
+        profile.resume.open('rb')
+        content = ContentFile(profile.resume.read(), name=os.path.basename(profile.resume.name))
+        profile.resume.close()
+    except (FileNotFoundError, OSError):
+        return
     application.cv_file.save(name, content, save=False)
     application.cv_name = name
     application.cv_uploaded_at = profile.resume_uploaded_at or timezone.now()
@@ -277,3 +283,118 @@ class ClinicApplicationUpdateView(APIView):
         if fields:
             application.save(update_fields=list(dict.fromkeys([*fields, 'updated_at'])))
         return Response(application_payload(application))
+
+
+def vacancy_public_payload(vacancy):
+    """Public-facing vacancy data for unauthenticated users."""
+    return {
+        'id': vacancy.id,
+        'title': vacancy.title,
+        'specialty': vacancy.specialty,
+        'city': vacancy.city,
+        'employment_type': vacancy.employment_type,
+        'experience_years': vacancy.experience_years,
+        'salary': vacancy.salary,
+        'description': vacancy.description,
+        'status': vacancy.status,
+        'clinic': vacancy.clinic.clinic_name,
+        'clinic_id': vacancy.clinic_id,
+    }
+
+
+class PublicClinicVacanciesView(APIView):
+    """Public endpoint to list published vacancies for a specific clinic (no auth required)."""
+    permission_classes = [AllowAny]
+
+    def get(self, request, clinic_id):
+        clinic = get_object_or_404(ClinicProfile, pk=clinic_id)
+        if not clinic.is_verified:
+            return Response(
+                {'detail': 'This clinic is not yet verified.', 'code': 'clinic_not_verified'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        vacancies = Vacancy.objects.filter(
+            clinic=clinic,
+            status=Vacancy.Status.PUBLISHED
+        ).order_by('-created_at')
+
+        return Response({
+            'clinic': {
+                'id': clinic.id,
+                'name': clinic.clinic_name,
+                'city': clinic.city,
+                'contact_name': clinic.contact_name,
+                'phone': clinic.phone,
+            },
+            'vacancies': [vacancy_public_payload(v) for v in vacancies],
+        })
+
+
+class PublicApplyView(APIView):
+    """Public endpoint to apply to a vacancy without authentication."""
+    permission_classes = [AllowAny]
+
+    def post(self, request, vacancy_id):
+        vacancy = get_object_or_404(
+            Vacancy.objects.select_related('clinic'),
+            pk=vacancy_id,
+            status=Vacancy.Status.PUBLISHED,
+            clinic__is_verified=True,
+        )
+
+        data = request.data
+        required_fields = ['full_name', 'email', 'phone']
+        for field in required_fields:
+            if not data.get(field):
+                return Response(
+                    {'detail': f'{field.replace("_", " ").title()} is required.', 'code': f'{field}_required'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        # Check if application already exists for this email and vacancy
+        existing = Application.objects.filter(vacancy=vacancy, email=data['email']).first()
+        if existing:
+            return Response(
+                {'detail': 'An application with this email already exists for this vacancy.', 'code': 'already_applied'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        application = Application(
+            vacancy=vacancy,
+            candidate=None,  # No user account
+            clinic=vacancy.clinic,
+            full_name=data['full_name'].strip(),
+            email=data['email'].strip().lower(),
+            phone=data['phone'].strip(),
+            specialty=data.get('specialty', '').strip(),
+            registration_number=data.get('registration_number', '').strip(),
+            experience_years=int(data.get('experience_years', 0) or 0),
+            education=data.get('education', '').strip(),
+            skills=data.get('skills', '').strip(),
+            location=data.get('location', '').strip(),
+            summary=data.get('summary', '').strip(),
+            details_confirmed=True,  # Public applications are auto-confirmed
+        )
+
+        # Handle CV file upload
+        cv_file = request.FILES.get('cv_file')
+        if cv_file:
+            application.cv_file.save(cv_file.name, cv_file, save=False)
+            application.cv_name = cv_file.name[:200]
+            application.cv_uploaded_at = timezone.now()
+
+        try:
+            with transaction.atomic():
+                application.save()
+        except IntegrityError:
+            return Response(
+                {'detail': 'An application with this email already exists for this vacancy.', 'code': 'already_applied'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response({
+            'success': True,
+            'message': 'Application submitted successfully! The clinic will review your profile and contact you if shortlisted.',
+            'application_id': application.id,
+        }, status=status.HTTP_201_CREATED)
