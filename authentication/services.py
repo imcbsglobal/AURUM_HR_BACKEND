@@ -7,6 +7,7 @@ def profile_payload(user):
     if hasattr(user, 'clinic_profile'):
         profile = user.clinic_profile
         return {
+            'id': profile.id,
             'clinic_name': profile.clinic_name,
             'contact_name': profile.contact_name,
             'phone': profile.phone,
@@ -17,6 +18,7 @@ def profile_payload(user):
     if hasattr(user, 'candidate_profile'):
         profile = user.candidate_profile
         return {
+            'id': profile.id,
             'email': user.email,
             'full_name': profile.full_name,
             'phone': profile.phone,
