@@ -48,6 +48,11 @@ def parse_google(data):
             'role_not_allowed',
         )
 
+    # 'signin' must match an existing account; 'register' is allowed to create one.
+    intent = read_text(data, 'intent', required=False, default='register') or 'register'
+    if intent not in ('signin', 'register'):
+        intent = 'register'
+
     details = {}
     if role == User.Role.CLINIC and data.get('clinic_name'):
         details = {
@@ -61,7 +66,7 @@ def parse_google(data):
             raise InputError('Enter a valid email address.', 'email')
         if data.get('password_confirmation') != details['password']:
             raise InputError('Passwords do not match.', 'password_confirmation')
-    return credential, role, details
+    return credential, role, intent, details
 
 
 def parse_login(data):
@@ -117,7 +122,7 @@ class GoogleAuthView(APIView):
 
     def post(self, request):
         try:
-            credential, role, clinic_details = parse_google(input_data(request))
+            credential, role, intent, clinic_details = parse_google(input_data(request))
         except InputError as exc:
             return invalid_input(exc)
 
@@ -177,6 +182,15 @@ class GoogleAuthView(APIView):
                     user.save(update_fields=['google_sub', 'avatar_url', 'email_verified',
                                              'first_name', 'last_name'])
                 else:
+                    if intent == 'signin':
+                        return Response(
+                            {
+                                'detail': 'No account found for this Google email. '
+                                          'Create an account to continue.',
+                                'code': 'account_not_found',
+                            },
+                            status=status.HTTP_404_NOT_FOUND,
+                        )
                     password = clinic_details.get('password') if clinic_details else ''
                     generated_password = (
                         self._generated_password() if role == User.Role.CANDIDATE and not password else None
