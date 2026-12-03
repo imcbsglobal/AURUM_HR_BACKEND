@@ -9,6 +9,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -16,6 +17,7 @@ from authentication.permissions import candidate_only, operations_only
 from applications.models import Application
 from clinics.models import ClinicProfile
 from clinics.vacancies.models import Vacancy
+from candidates.resume import ResumeError, extract_text, parse_resume
 
 User = get_user_model()
 
@@ -337,6 +339,29 @@ class PublicClinicVacanciesView(APIView):
         })
 
 
+class PublicResumeParseView(APIView):
+    """Parse a CV for the QR application form without creating an account."""
+    permission_classes = [AllowAny]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        uploaded = request.FILES.get('resume')
+        if uploaded is None:
+            return Response(
+                {'detail': 'Choose a resume to upload.', 'code': 'resume_required'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            parsed = parse_resume(extract_text(uploaded))
+        except ResumeError as exc:
+            return Response({'detail': exc.message, 'code': exc.code}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({
+            'suggestions': parsed['suggestions'],
+            'found': parsed['found'],
+            'resume_name': uploaded.name[:200],
+        })
+
+
 class PublicApplyView(APIView):
     """Public endpoint to apply to a vacancy without authentication."""
     permission_classes = [AllowAny]
@@ -366,6 +391,19 @@ class PublicApplyView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        try:
+            experience_years = int(data.get('experience_years', 0) or 0)
+        except (TypeError, ValueError):
+            return Response(
+                {'detail': 'Experience must be a whole number.', 'code': 'invalid_experience_years'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not 0 <= experience_years <= 50:
+            return Response(
+                {'detail': 'Experience must be between 0 and 50 years.', 'code': 'invalid_experience_years'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         application = Application(
             vacancy=vacancy,
             candidate=None,  # No user account
@@ -375,7 +413,7 @@ class PublicApplyView(APIView):
             phone=data['phone'].strip(),
             specialty=data.get('specialty', '').strip(),
             registration_number=data.get('registration_number', '').strip(),
-            experience_years=int(data.get('experience_years', 0) or 0),
+            experience_years=experience_years,
             education=data.get('education', '').strip(),
             skills=data.get('skills', '').strip(),
             location=data.get('location', '').strip(),

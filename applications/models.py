@@ -17,7 +17,8 @@ class Application(models.Model):
         'clinics.Vacancy', on_delete=models.CASCADE, related_name='applications'
     )
     candidate = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='applications'
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='applications',
+        null=True, blank=True,
     )
     clinic = models.ForeignKey(
         'clinics.ClinicProfile', on_delete=models.CASCADE, related_name='applications'

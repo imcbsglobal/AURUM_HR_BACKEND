@@ -83,6 +83,25 @@ class ApplicationApiTests(TestCase):
         self.profile.save()
         self.assertEqual(application.full_name, 'Anjali Nair')
 
+    def test_public_candidate_can_apply_without_account(self):
+        self.clinic.is_verified = True
+        self.clinic.qr_enabled = True
+        self.clinic.save(update_fields=['is_verified', 'qr_enabled'])
+        response = self.client.post(
+            f'/api/public/vacancy/{self.vacancy.id}/apply/',
+            {
+                'full_name': 'Public Candidate',
+                'email': 'public@example.com',
+                'phone': '9876543210',
+                'specialty': 'Orthodontics',
+                'experience_years': '4',
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        application = Application.objects.get(pk=response.json()['application_id'])
+        self.assertIsNone(application.candidate)
+        self.assertEqual(application.full_name, 'Public Candidate')
+
     def test_duplicate_application_is_not_created(self):
         self.authenticate(self.candidate_user)
         self.client.post(f'/api/vacancies/{self.vacancy.id}/apply/')

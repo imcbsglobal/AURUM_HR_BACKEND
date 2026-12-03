@@ -19,5 +19,6 @@ urlpatterns = [
     ),
     # Public endpoints (no authentication required)
     path('public/clinic/<int:clinic_id>/vacancies/', views.PublicClinicVacanciesView.as_view(), name='public-clinic-vacancies'),
+    path('public/resume/parse/', views.PublicResumeParseView.as_view(), name='public-resume-parse'),
     path('public/vacancy/<int:vacancy_id>/apply/', views.PublicApplyView.as_view(), name='public-apply'),
 ]
