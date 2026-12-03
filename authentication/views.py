@@ -5,6 +5,8 @@ import secrets
 
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
+from django.views.decorators.csrf import csrf_exempt
+from django.utils.decorators import method_decorator
 from django.db import transaction
 from rest_framework import status
 from rest_framework.authtoken.models import Token
@@ -116,6 +118,7 @@ def parse_signup(data):
     return values
 
 
+@method_decorator(csrf_exempt, name='dispatch')
 class GoogleAuthView(APIView):
     permission_classes = [AllowAny]
     throttle_classes = [GoogleThrottle]
