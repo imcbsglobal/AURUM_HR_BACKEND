@@ -78,3 +78,54 @@ class OperationsClinicVerificationView(APIView):
         profile.is_verified = profile.verification_status == ClinicProfile.Verification.VERIFIED
         profile.save(update_fields=['verification_status', 'is_verified'])
         return Response(clinic_directory_payload(user))
+
+
+class ClinicProfileView(APIView):
+    """Get or update the authenticated clinic's own profile."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if request.user.role != User.Role.CLINIC:
+            return Response({'detail': 'Not a clinic account.', 'code': 'forbidden'}, status=status.HTTP_403_FORBIDDEN)
+        profile = getattr(request.user, 'clinic_profile', None)
+        if profile is None:
+            return Response({'detail': 'Clinic profile not found.', 'code': 'not_found'}, status=status.HTTP_404_NOT_FOUND)
+        return Response({
+            'id': profile.id,
+            'clinic_name': profile.clinic_name,
+            'contact_name': profile.contact_name,
+            'phone': profile.phone,
+            'city': profile.city,
+            'licence_number': profile.licence_number,
+            'verification_status': profile.verification_status,
+            'is_verified': profile.is_verified,
+            'qr_enabled': profile.qr_enabled,
+        })
+
+    def patch(self, request):
+        if request.user.role != User.Role.CLINIC:
+            return Response({'detail': 'Not a clinic account.', 'code': 'forbidden'}, status=status.HTTP_403_FORBIDDEN)
+        profile = getattr(request.user, 'clinic_profile', None)
+        if profile is None:
+            return Response({'detail': 'Clinic profile not found.', 'code': 'not_found'}, status=status.HTTP_404_NOT_FOUND)
+
+        data = request.data or {}
+        # Only allow updating qr_enabled for now (other fields have separate endpoints)
+        if 'qr_enabled' in data:
+            try:
+                profile.qr_enabled = bool(data['qr_enabled'])
+            except (ValueError, TypeError):
+                return Response({'detail': 'qr_enabled must be a boolean.', 'code': 'invalid_input'}, status=status.HTTP_400_BAD_REQUEST)
+            profile.save(update_fields=['qr_enabled'])
+
+        return Response({
+            'id': profile.id,
+            'clinic_name': profile.clinic_name,
+            'contact_name': profile.contact_name,
+            'phone': profile.phone,
+            'city': profile.city,
+            'licence_number': profile.licence_number,
+            'verification_status': profile.verification_status,
+            'is_verified': profile.is_verified,
+            'qr_enabled': profile.qr_enabled,
+        })

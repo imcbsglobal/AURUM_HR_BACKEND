@@ -21,6 +21,7 @@ class ClinicProfile(models.Model):
         max_length=10, choices=Verification.choices, default=Verification.PENDING
     )
     is_verified = models.BooleanField(default=False)
+    qr_enabled = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

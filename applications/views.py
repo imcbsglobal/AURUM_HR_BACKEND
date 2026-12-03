@@ -314,6 +314,12 @@ class PublicClinicVacanciesView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        if not clinic.qr_enabled:
+            return Response(
+                {'detail': 'This clinic has disabled direct applications.', 'code': 'qr_disabled'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         vacancies = Vacancy.objects.filter(
             clinic=clinic,
             status=Vacancy.Status.PUBLISHED
