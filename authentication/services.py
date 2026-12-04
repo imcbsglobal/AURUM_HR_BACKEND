@@ -14,6 +14,7 @@ def profile_payload(user):
             'city': profile.city,
             'is_verified': profile.is_verified,
             'verification_status': profile.verification_status,
+            'rejection_reason': profile.rejection_reason,
         }
     if hasattr(user, 'candidate_profile'):
         profile = user.candidate_profile
@@ -53,6 +54,7 @@ def user_payload(user):
         'email_verified': user.email_verified,
         'is_staff': user.is_staff,
         'is_superuser': user.is_superuser,
+        'last_login': user.last_login.isoformat() if user.last_login else None,
     }
 
 

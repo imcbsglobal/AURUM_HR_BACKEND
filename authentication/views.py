@@ -15,6 +15,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
+from django.utils import timezone
 
 from authentication.google import GoogleAuthError, google_login_enabled, verify_google_credential
 from authentication.services import auth_payload, ensure_profile, split_name, user_payload
@@ -92,9 +93,11 @@ def parse_signup(data):
         return {
             'role': role,
             'email': email,
-            'name': email.split('@', 1)[0],
-            'phone': '',
-            'specialty': '',
+            'name': read_text(data, 'name', max_length=120),
+            'password': read_secret(data, 'password', min_length=8),
+            'password_confirmation': read_secret(data, 'password_confirmation', min_length=8),
+            'phone': read_text(data, 'phone', required=False, max_length=24),
+            'specialty': read_text(data, 'specialty', required=False, max_length=80),
             'registration_number': '',
         }
 
@@ -290,11 +293,11 @@ class SignupView(APIView):
             return invalid_input(exc)
 
         with transaction.atomic():
-            generated_password = self._generated_password() if values['role'] == User.Role.CANDIDATE else ''
+            generated_password = self._generated_password() if values['role'] == User.Role.CANDIDATE and not values.get('password') else ''
             user = User.objects.create_user(
                 username=self._unique_username(values['email']),
                 email=values['email'],
-                password=generated_password or values['password'],
+                password=generated_password or values.get('password', ''),
                 role=values['role'],
             )
             first, _, last = values['name'].partition(' ')
@@ -371,6 +374,9 @@ class LoginView(APIView):
                 {'detail': 'This account has been disabled.', 'code': 'inactive'},
                 status=status.HTTP_403_FORBIDDEN,
             )
+
+        user.last_login = timezone.now()
+        user.save(update_fields=['last_login'])
 
         requested_role = input_data(request).get('role')
         if requested_role in GOOGLE_ROLES and user.effective_role != requested_role:

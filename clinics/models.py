@@ -20,6 +20,7 @@ class ClinicProfile(models.Model):
     verification_status = models.CharField(
         max_length=10, choices=Verification.choices, default=Verification.PENDING
     )
+    rejection_reason = models.TextField(blank=True)
     is_verified = models.BooleanField(default=False)
     qr_enabled = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -30,6 +31,19 @@ class ClinicProfile(models.Model):
 
     def __str__(self):
         return self.clinic_name
+
+
+class ClinicDocument(models.Model):
+    clinic = models.ForeignKey(ClinicProfile, on_delete=models.CASCADE, related_name='documents')
+    file = models.FileField(upload_to='clinics/documents/')
+    original_name = models.CharField(max_length=255)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-uploaded_at']
+
+    def __str__(self):
+        return self.original_name
 
 
 from .vacancies.models import Vacancy

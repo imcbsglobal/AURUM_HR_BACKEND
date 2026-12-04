@@ -1,7 +1,7 @@
 """Django admin registration for clinic profiles."""
 from django.contrib import admin
 
-from .models import ClinicProfile, Vacancy
+from .models import ClinicDocument, ClinicProfile, Vacancy
 
 
 @admin.register(ClinicProfile)
@@ -10,6 +10,12 @@ class ClinicProfileAdmin(admin.ModelAdmin):
     list_filter = ('verification_status', 'is_verified', 'city')
     list_editable = ('verification_status', 'is_verified')
     search_fields = ('clinic_name', 'contact_name', 'user__email', 'user__username')
+
+
+@admin.register(ClinicDocument)
+class ClinicDocumentAdmin(admin.ModelAdmin):
+    list_display = ('original_name', 'clinic', 'uploaded_at')
+    search_fields = ('original_name', 'clinic__clinic_name')
 
 
 @admin.register(Vacancy)

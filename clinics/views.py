@@ -7,12 +7,21 @@ from rest_framework.views import APIView
 
 from authentication.permissions import operations_only
 from authentication.validation import InputError, invalid_input, read_text
-from clinics.models import ClinicProfile
+from clinics.models import ClinicDocument, ClinicProfile
 
 User = get_user_model()
 
 
-def clinic_directory_payload(user):
+def clinic_document_payload(document, request):
+    return {
+        'id': document.id,
+        'name': document.original_name,
+        'url': request.build_absolute_uri(document.file.url),
+        'uploaded_at': document.uploaded_at.isoformat(),
+    }
+
+
+def clinic_directory_payload(user, request=None):
     profile = getattr(user, 'clinic_profile', None)
     if profile is None:
         return None
@@ -25,8 +34,11 @@ def clinic_directory_payload(user):
         'phone': profile.phone or '—',
         'licence': profile.licence_number or '—',
         'status': profile.verification_status,
+        'rejection_reason': profile.rejection_reason,
         'joined': profile.created_at.strftime('%d %b %Y'),
         'username': user.username,
+        'last_login': user.last_login.isoformat() if user.last_login else None,
+        'documents': [clinic_document_payload(doc, request) for doc in profile.documents.all()] if request else [],
     }
 
 
@@ -44,7 +56,7 @@ class OperationsClinicsView(APIView):
         )
         clinics = [
             payload for user in users
-            if (payload := clinic_directory_payload(user)) is not None
+            if (payload := clinic_directory_payload(user, request)) is not None
         ]
         return Response({'clinics': clinics})
 
@@ -58,6 +70,7 @@ class OperationsClinicVerificationView(APIView):
             return denied
         try:
             status_value = read_text(request.data or {}, 'status', max_length=20)
+            rejection_reason = read_text(request.data or {}, 'rejection_reason', required=False, max_length=1000)
         except InputError as exc:
             return invalid_input(exc)
         allowed = {
@@ -76,8 +89,9 @@ class OperationsClinicVerificationView(APIView):
         profile = user.clinic_profile
         profile.verification_status = allowed[status_value]
         profile.is_verified = profile.verification_status == ClinicProfile.Verification.VERIFIED
-        profile.save(update_fields=['verification_status', 'is_verified'])
-        return Response(clinic_directory_payload(user))
+        profile.rejection_reason = rejection_reason if status_value == 'Rejected' else ''
+        profile.save(update_fields=['verification_status', 'is_verified', 'rejection_reason'])
+        return Response(clinic_directory_payload(user, request))
 
 
 class ClinicProfileView(APIView):
@@ -98,6 +112,7 @@ class ClinicProfileView(APIView):
             'city': profile.city,
             'licence_number': profile.licence_number,
             'verification_status': profile.verification_status,
+            'rejection_reason': profile.rejection_reason,
             'is_verified': profile.is_verified,
             'qr_enabled': profile.qr_enabled,
         })
@@ -110,14 +125,28 @@ class ClinicProfileView(APIView):
             return Response({'detail': 'Clinic profile not found.', 'code': 'not_found'}, status=status.HTTP_404_NOT_FOUND)
 
         data = request.data or {}
-        # Only allow updating qr_enabled for now (other fields have separate endpoints)
-        if 'qr_enabled' in data:
-            try:
-                profile.qr_enabled = bool(data['qr_enabled'])
-            except (ValueError, TypeError):
-                return Response({'detail': 'qr_enabled must be a boolean.', 'code': 'invalid_input'}, status=status.HTTP_400_BAD_REQUEST)
-            profile.save(update_fields=['qr_enabled'])
+        update_fields = []
+        field_limits = {
+            'clinic_name': 140,
+            'contact_name': 120,
+            'phone': 24,
+            'city': 80,
+            'licence_number': 60,
+        }
+        for field, max_length in field_limits.items():
+            if field in data:
+                try:
+                    value = read_text(data, field, required=field == 'clinic_name', max_length=max_length)
+                except InputError as exc:
+                    return invalid_input(exc)
+                setattr(profile, field, value)
+                update_fields.append(field)
 
+        if 'qr_enabled' in data:
+            profile.qr_enabled = bool(data['qr_enabled'])
+            update_fields.append('qr_enabled')
+        if update_fields:
+            profile.save(update_fields=update_fields)
         return Response({
             'id': profile.id,
             'clinic_name': profile.clinic_name,
@@ -126,6 +155,51 @@ class ClinicProfileView(APIView):
             'city': profile.city,
             'licence_number': profile.licence_number,
             'verification_status': profile.verification_status,
+            'rejection_reason': profile.rejection_reason,
             'is_verified': profile.is_verified,
             'qr_enabled': profile.qr_enabled,
         })
+
+
+class ClinicDocumentsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _profile(self, request):
+        if request.user.role != User.Role.CLINIC:
+            return None
+        return getattr(request.user, 'clinic_profile', None)
+
+    def get(self, request):
+        profile = self._profile(request)
+        if profile is None:
+            return Response({'detail': 'Clinic profile not found.', 'code': 'not_found'}, status=status.HTTP_404_NOT_FOUND)
+        return Response({'documents': [clinic_document_payload(doc, request) for doc in profile.documents.all()]})
+
+    def post(self, request):
+        profile = self._profile(request)
+        if profile is None:
+            return Response({'detail': 'Clinic profile not found.', 'code': 'not_found'}, status=status.HTTP_404_NOT_FOUND)
+        files = request.FILES.getlist('documents')
+        if not files:
+            return Response({'detail': 'Choose at least one PDF or image.', 'code': 'missing_documents'}, status=status.HTTP_400_BAD_REQUEST)
+        created = []
+        for uploaded in files:
+            content_type = uploaded.content_type or ''
+            if not (content_type == 'application/pdf' or content_type.startswith('image/')):
+                return Response({'detail': 'Only PDF and image files are allowed.', 'code': 'invalid_document'}, status=status.HTTP_400_BAD_REQUEST)
+            if uploaded.size > 10 * 1024 * 1024:
+                return Response({'detail': 'Each document must be 10 MB or smaller.', 'code': 'document_too_large'}, status=status.HTTP_400_BAD_REQUEST)
+            created.append(ClinicDocument.objects.create(clinic=profile, file=uploaded, original_name=uploaded.name[:255]))
+        return Response({'documents': [clinic_document_payload(doc, request) for doc in created]}, status=status.HTTP_201_CREATED)
+
+    def delete(self, request):
+        profile = self._profile(request)
+        if profile is None:
+            return Response({'detail': 'Clinic profile not found.', 'code': 'not_found'}, status=status.HTTP_404_NOT_FOUND)
+        document = profile.documents.filter(id=request.data.get('id')).first()
+        if document is None:
+            return Response({'detail': 'Document not found.', 'code': 'not_found'}, status=status.HTTP_404_NOT_FOUND)
+        document.file.delete(save=False)
+        document.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+

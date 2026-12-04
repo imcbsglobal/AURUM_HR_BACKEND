@@ -6,6 +6,7 @@ are read from the environment, with a .env file supported for local development.
 """
 import os
 from pathlib import Path
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -54,6 +55,20 @@ INSTALLED_APPS = [
     'applications',
 ]
 
+R2_BUCKET = os.environ.get('CLOUDFLARE_R2_BUCKET', '').strip()
+R2_ENDPOINT = os.environ.get('CLOUDFLARE_R2_BUCKET_ENDPOINT', '').strip()
+R2_ACCESS_KEY = os.environ.get('CLOUDFLARE_R2_ACCESS_KEY', '').strip()
+R2_SECRET_KEY = os.environ.get('CLOUDFLARE_R2_SECRET_KEY', '').strip()
+R2_PUBLIC_URL = os.environ.get('CLOUDFLARE_R2_PUBLIC_URL', '').strip().rstrip('/')
+R2_ENABLED = all((R2_BUCKET, R2_ENDPOINT, R2_ACCESS_KEY, R2_SECRET_KEY, R2_PUBLIC_URL))
+if not R2_ENABLED:
+    raise ImproperlyConfigured(
+        'Cloudflare R2 storage is required. Configure CLOUDFLARE_R2_BUCKET, '
+        'CLOUDFLARE_R2_PUBLIC_URL, CLOUDFLARE_R2_BUCKET_ENDPOINT, '
+        'CLOUDFLARE_R2_ACCESS_KEY, and CLOUDFLARE_R2_SECRET_KEY.'
+    )
+INSTALLED_APPS.append('storages')
+
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
@@ -62,7 +77,6 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
-    'aurumhr.middleware.MediaPreviewMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
@@ -115,8 +129,24 @@ USE_TZ = True
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
-MEDIA_URL = 'media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+STORAGES = {
+    'default': {
+        'BACKEND': 'storages.backends.s3.S3Storage',
+        'OPTIONS': {
+            'bucket_name': R2_BUCKET,
+            'endpoint_url': R2_ENDPOINT,
+            'access_key': R2_ACCESS_KEY,
+            'secret_key': R2_SECRET_KEY,
+            'region_name': 'auto',
+            'custom_domain': R2_PUBLIC_URL.removeprefix('https://').removeprefix('http://'),
+            'querystring_auth': False,
+            'file_overwrite': False,
+        },
+    },
+    'staticfiles': {
+        'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+    }
+}
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
