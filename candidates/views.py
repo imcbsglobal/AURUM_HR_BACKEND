@@ -145,31 +145,6 @@ class CandidateResumeView(APIView):
             'profile': profile_payload(request.user),
         })
 
-
-class CandidateResumeFileView(APIView):
-    """Stream a candidate CV through the app instead of exposing storage URLs."""
-    permission_classes = []
-
-    def get(self, request, user_id):
-        user = User.objects.filter(id=user_id, role=User.Role.CANDIDATE).select_related('candidate_profile').first()
-        if user is None:
-            return Response({'detail': 'Candidate not found.'}, status=status.HTTP_404_NOT_FOUND)
-        access_token = request.query_params.get('access_token')
-        if not request.user.is_authenticated:
-            from rest_framework.authtoken.models import Token
-            token = Token.objects.filter(key=access_token).select_related('user').first()
-            if token is None:
-                return Response({'detail': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
-            request.user = token.user
-        if not (request.user.is_superuser or request.user.is_staff or request.user.id == user.id):
-            return Response({'detail': 'You do not have access to this CV.'}, status=status.HTTP_403_FORBIDDEN)
-        profile = user.candidate_profile
-        if not profile.resume:
-            return Response({'detail': 'Resume not found.'}, status=status.HTTP_404_NOT_FOUND)
-        profile.resume.open('rb')
-        content_type = mimetypes.guess_type(profile.resume_name or profile.resume.name)[0] or 'application/octet-stream'
-        return FileResponse(profile.resume, content_type=content_type, as_attachment=False, filename=profile.resume_name or 'resume')
-
     def post(self, request):
         denied = candidate_only(request)
         if denied:
@@ -202,6 +177,30 @@ class CandidateResumeFileView(APIView):
             'profile': profile_payload(request.user),
         })
 
+
+class CandidateResumeFileView(APIView):
+    """Stream a candidate CV through the app instead of exposing storage URLs."""
+    permission_classes = []
+
+    def get(self, request, user_id):
+        user = User.objects.filter(id=user_id, role=User.Role.CANDIDATE).select_related('candidate_profile').first()
+        if user is None:
+            return Response({'detail': 'Candidate not found.'}, status=status.HTTP_404_NOT_FOUND)
+        access_token = request.query_params.get('access_token')
+        if not request.user.is_authenticated:
+            from rest_framework.authtoken.models import Token
+            token = Token.objects.filter(key=access_token).select_related('user').first()
+            if token is None:
+                return Response({'detail': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
+            request.user = token.user
+        if not (request.user.is_superuser or request.user.is_staff or request.user.id == user.id):
+            return Response({'detail': 'You do not have access to this CV.'}, status=status.HTTP_403_FORBIDDEN)
+        profile = user.candidate_profile
+        if not profile.resume:
+            return Response({'detail': 'Resume not found.'}, status=status.HTTP_404_NOT_FOUND)
+        profile.resume.open('rb')
+        content_type = mimetypes.guess_type(profile.resume_name or profile.resume.name)[0] or 'application/octet-stream'
+        return FileResponse(profile.resume, content_type=content_type, as_attachment=False, filename=profile.resume_name or 'resume')
 
 class OperationsCandidatesView(APIView):
     permission_classes = [IsAuthenticated]
