@@ -15,6 +15,7 @@ class ClinicProfile(models.Model):
     clinic_name = models.CharField(max_length=140)
     contact_name = models.CharField(max_length=120, blank=True)
     phone = models.CharField(max_length=24, blank=True)
+    address = models.CharField(max_length=240, blank=True)
     city = models.CharField(max_length=80, blank=True)
     licence_number = models.CharField(max_length=60, blank=True)
     verification_status = models.CharField(

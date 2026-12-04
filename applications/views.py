@@ -1,11 +1,14 @@
 import os
+import mimetypes
 from datetime import date, datetime
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
+from django.http import FileResponse
 from django.shortcuts import get_object_or_404
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -43,7 +46,14 @@ def parse_interview_time(value):
     return datetime.strptime(str(value)[:5], '%H:%M').time()
 
 
-def application_payload(application):
+def application_payload(application, request=None):
+    cv_url = ''
+    if application.cv_file:
+        path = reverse('application-cv-file', kwargs={'pk': application.id})
+        cv_url = request.build_absolute_uri(path) if request else path
+        token = getattr(getattr(request, 'auth', None), 'key', None) if request else None
+        if token:
+            cv_url = f'{cv_url}?access_token={quote(token)}'
     return {
         'id': application.id,
         'vacancy_id': application.vacancy_id,
@@ -64,7 +74,7 @@ def application_payload(application):
         'summary': application.summary,
         'details_confirmed': application.details_confirmed,
         'cv_name': application.cv_name,
-        'cv_url': application.cv_file.url if application.cv_file else '',
+        'cv_url': cv_url,
         'shared_at': application.shared_at.strftime('%d %b %Y') if application.shared_at else '',
         'shared_by': (
             application.shared_by.get_full_name() or application.shared_by.username
@@ -118,7 +128,7 @@ class CandidateApplyView(APIView):
 
         existing = Application.objects.filter(vacancy=vacancy, candidate=request.user).first()
         if existing:
-            return Response({**application_payload(existing), 'already_applied': True})
+            return Response({**application_payload(existing, request), 'already_applied': True})
 
         application = Application(
             vacancy=vacancy,
@@ -143,9 +153,9 @@ class CandidateApplyView(APIView):
                 application.save()
         except IntegrityError:
             existing = Application.objects.get(vacancy=vacancy, candidate=request.user)
-            return Response({**application_payload(existing), 'already_applied': True})
+            return Response({**application_payload(existing, request), 'already_applied': True})
 
-        return Response({**application_payload(application), 'already_applied': False},
+        return Response({**application_payload(application, request), 'already_applied': False},
                         status=status.HTTP_201_CREATED)
 
 
@@ -162,7 +172,7 @@ class CandidateApplicationsView(APIView):
             rows = rows.filter(interview_date__isnull=False, interview_time__isnull=False)
         elif scheduled == 'false':
             rows = rows.exclude(interview_date__isnull=False, interview_time__isnull=False)
-        return Response({'applications': [application_payload(item) for item in rows]})
+        return Response({'applications': [application_payload(item, request) for item in rows]})
 
 
 class OperationsApplicationsView(APIView):
@@ -173,7 +183,7 @@ class OperationsApplicationsView(APIView):
         if denied:
             return denied
         rows = Application.objects.select_related('vacancy', 'clinic', 'shared_by')
-        return Response({'applications': [application_payload(item) for item in rows]})
+        return Response({'applications': [application_payload(item, request) for item in rows]})
 
 
 class OperationsApplicationShareView(APIView):
@@ -188,7 +198,7 @@ class OperationsApplicationShareView(APIView):
         application.shared_by = request.user
         application.shared_at = timezone.now()
         application.save(update_fields=['status', 'shared_by', 'shared_at', 'updated_at'])
-        return Response(application_payload(application))
+        return Response(application_payload(application, request))
 
 
 class ClinicApplicationsView(APIView):
@@ -218,7 +228,7 @@ class ClinicApplicationsView(APIView):
         elif scheduled == 'false':
             rows = rows.exclude(interview_date__isnull=False, interview_time__isnull=False)
 
-        return Response({'applications': [application_payload(item) for item in rows]})
+        return Response({'applications': [application_payload(item, request) for item in rows]})
 
 
 class ClinicApplicationUpdateView(APIView):
@@ -284,7 +294,34 @@ class ClinicApplicationUpdateView(APIView):
 
         if fields:
             application.save(update_fields=list(dict.fromkeys([*fields, 'updated_at'])))
-        return Response(application_payload(application))
+        return Response(application_payload(application, request))
+
+
+class ApplicationCvFileView(APIView):
+    """Stream an application CV through the app instead of exposing R2 URLs."""
+    permission_classes = []
+
+    def get(self, request, pk):
+        application = Application.objects.select_related('candidate', 'clinic__user').filter(pk=pk).first()
+        if application is None or not application.cv_file:
+            return Response({'detail': 'Application CV not found.'}, status=status.HTTP_404_NOT_FOUND)
+        access_token = request.query_params.get('access_token')
+        if not request.user.is_authenticated:
+            from rest_framework.authtoken.models import Token
+            token = Token.objects.filter(key=access_token).select_related('user').first()
+            if token is None:
+                return Response({'detail': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
+            request.user = token.user
+        allowed = (
+            request.user.is_superuser or request.user.is_staff
+            or request.user.id == getattr(application.candidate, 'id', None)
+            or request.user.id == application.clinic.user_id
+        )
+        if not allowed:
+            return Response({'detail': 'You do not have access to this CV.'}, status=status.HTTP_403_FORBIDDEN)
+        application.cv_file.open('rb')
+        content_type = mimetypes.guess_type(application.cv_name or application.cv_file.name)[0] or 'application/octet-stream'
+        return FileResponse(application.cv_file, content_type=content_type, as_attachment=False, filename=application.cv_name or 'cv')
 
 
 def vacancy_public_payload(vacancy):

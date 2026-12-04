@@ -12,6 +12,9 @@ def profile_payload(user):
             'contact_name': profile.contact_name,
             'phone': profile.phone,
             'city': profile.city,
+            'address': profile.address,
+            'licence_number': profile.licence_number,
+            'documents_count': profile.documents.count(),
             'is_verified': profile.is_verified,
             'verification_status': profile.verification_status,
             'rejection_reason': profile.rejection_reason,
@@ -31,7 +34,7 @@ def profile_payload(user):
             'summary': profile.summary,
             'resume_name': profile.resume_name,
             'resume_uploaded_at': profile.resume_uploaded_at,
-            'resume_url': profile.resume.url if profile.resume else '',
+            'resume_url': f'/api/operations/candidates/{user.id}/resume/' if profile.resume else '',
             'resume_suggestions': profile.resume_suggestions,
             'details_confirmed': profile.details_confirmed,
             'is_complete': bool(profile.full_name and profile.phone and profile.specialty

@@ -174,6 +174,10 @@ class GoogleAuthView(APIView):
                              'code': 'role_mismatch'},
                             status=status.HTTP_409_CONFLICT,
                         )
+                    if intent == 'register':
+                        return invalid_input(
+                            InputError('This Google email is already registered. Sign in instead.', 'email', 'email_taken')
+                        )
                     user.google_sub = google_sub
                     user.avatar_url = avatar or user.avatar_url
                     user.email_verified = True
@@ -219,6 +223,10 @@ class GoogleAuthView(APIView):
                                    f'{user.role_label.lower()}. Use that tab instead.',
                          'code': 'role_mismatch'},
                         status=status.HTTP_409_CONFLICT,
+                    )
+                if intent == 'register':
+                    return invalid_input(
+                        InputError('This Google email is already registered. Sign in instead.', 'email', 'email_taken')
                     )
                 fields = []
                 if avatar and user.avatar_url != avatar:

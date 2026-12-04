@@ -1,7 +1,11 @@
 """Candidate self-service profile and operations candidate directory."""
 import logging
+import mimetypes
+from urllib.parse import quote
 
 from django.contrib.auth import get_user_model
+from django.http import FileResponse
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -20,7 +24,13 @@ logger = logging.getLogger(__name__)
 User = get_user_model()
 
 
-def candidate_directory_payload(user):
+def candidate_resume_url(user, request):
+    path = reverse('candidate-resume-file', kwargs={'user_id': user.id})
+    token = getattr(getattr(request, 'auth', None), 'key', None)
+    return request.build_absolute_uri(path) + (f'?access_token={quote(token)}' if token else '')
+
+
+def candidate_directory_payload(user, request=None):
     profile = getattr(user, 'candidate_profile', None)
     if profile is None:
         return None
@@ -39,7 +49,7 @@ def candidate_directory_payload(user):
         'joined': profile.created_at.strftime('%d %b %Y'),
         'details_confirmed': profile.details_confirmed,
         'resume_name': profile.resume_name,
-        'resume_url': profile.resume.url if profile.resume else '',
+        'resume_url': candidate_resume_url(user, request) if profile.resume and request else '',
     }
 
 
@@ -135,6 +145,31 @@ class CandidateResumeView(APIView):
             'profile': profile_payload(request.user),
         })
 
+
+class CandidateResumeFileView(APIView):
+    """Stream a candidate CV through the app instead of exposing storage URLs."""
+    permission_classes = []
+
+    def get(self, request, user_id):
+        user = User.objects.filter(id=user_id, role=User.Role.CANDIDATE).select_related('candidate_profile').first()
+        if user is None:
+            return Response({'detail': 'Candidate not found.'}, status=status.HTTP_404_NOT_FOUND)
+        access_token = request.query_params.get('access_token')
+        if not request.user.is_authenticated:
+            from rest_framework.authtoken.models import Token
+            token = Token.objects.filter(key=access_token).select_related('user').first()
+            if token is None:
+                return Response({'detail': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
+            request.user = token.user
+        if not (request.user.is_superuser or request.user.is_staff or request.user.id == user.id):
+            return Response({'detail': 'You do not have access to this CV.'}, status=status.HTTP_403_FORBIDDEN)
+        profile = user.candidate_profile
+        if not profile.resume:
+            return Response({'detail': 'Resume not found.'}, status=status.HTTP_404_NOT_FOUND)
+        profile.resume.open('rb')
+        content_type = mimetypes.guess_type(profile.resume_name or profile.resume.name)[0] or 'application/octet-stream'
+        return FileResponse(profile.resume, content_type=content_type, as_attachment=False, filename=profile.resume_name or 'resume')
+
     def post(self, request):
         denied = candidate_only(request)
         if denied:
@@ -182,6 +217,6 @@ class OperationsCandidatesView(APIView):
         )
         candidates = [
             payload for user in users
-            if (payload := candidate_directory_payload(user)) is not None
+            if (payload := candidate_directory_payload(user, request)) is not None
         ]
         return Response({'candidates': candidates})

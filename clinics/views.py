@@ -1,6 +1,10 @@
 """Clinic operations directory."""
 from rest_framework import status
 from django.contrib.auth import get_user_model
+from django.http import FileResponse
+from django.urls import reverse
+import mimetypes
+from urllib.parse import quote
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -13,10 +17,14 @@ User = get_user_model()
 
 
 def clinic_document_payload(document, request):
+    token = getattr(getattr(request, 'auth', None), 'key', None)
+    url = request.build_absolute_uri(reverse('clinic-document-file', kwargs={'pk': document.id}))
+    if token:
+        url = f'{url}?access_token={quote(token)}'
     return {
         'id': document.id,
         'name': document.original_name,
-        'url': request.build_absolute_uri(document.file.url),
+        'url': url,
         'uploaded_at': document.uploaded_at.isoformat(),
     }
 
@@ -109,12 +117,14 @@ class ClinicProfileView(APIView):
             'clinic_name': profile.clinic_name,
             'contact_name': profile.contact_name,
             'phone': profile.phone,
+            'address': profile.address,
             'city': profile.city,
             'licence_number': profile.licence_number,
             'verification_status': profile.verification_status,
             'rejection_reason': profile.rejection_reason,
             'is_verified': profile.is_verified,
             'qr_enabled': profile.qr_enabled,
+            'documents_count': profile.documents.count(),
         })
 
     def patch(self, request):
@@ -130,6 +140,7 @@ class ClinicProfileView(APIView):
             'clinic_name': 140,
             'contact_name': 120,
             'phone': 24,
+            'address': 240,
             'city': 80,
             'licence_number': 60,
         }
@@ -152,12 +163,14 @@ class ClinicProfileView(APIView):
             'clinic_name': profile.clinic_name,
             'contact_name': profile.contact_name,
             'phone': profile.phone,
+            'address': profile.address,
             'city': profile.city,
             'licence_number': profile.licence_number,
             'verification_status': profile.verification_status,
             'rejection_reason': profile.rejection_reason,
             'is_verified': profile.is_verified,
             'qr_enabled': profile.qr_enabled,
+            'documents_count': profile.documents.count(),
         })
 
 
@@ -202,4 +215,26 @@ class ClinicDocumentsView(APIView):
         document.file.delete(save=False)
         document.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ClinicDocumentFileView(APIView):
+    """Stream a clinic document through the app instead of exposing R2 URLs."""
+    permission_classes = []
+
+    def get(self, request, pk):
+        document = ClinicDocument.objects.select_related('clinic__user').filter(id=pk).first()
+        if document is None:
+            return Response({'detail': 'Document not found.'}, status=status.HTTP_404_NOT_FOUND)
+        access_token = request.query_params.get('access_token')
+        if not request.user.is_authenticated:
+            from rest_framework.authtoken.models import Token
+            token = Token.objects.filter(key=access_token).select_related('user').first()
+            if token is None:
+                return Response({'detail': 'Authentication required.'}, status=status.HTTP_401_UNAUTHORIZED)
+            request.user = token.user
+        if not (request.user.is_superuser or request.user.is_staff or request.user.id == document.clinic.user_id):
+            return Response({'detail': 'You do not have access to this document.'}, status=status.HTTP_403_FORBIDDEN)
+        document.file.open('rb')
+        content_type = mimetypes.guess_type(document.original_name)[0] or 'application/octet-stream'
+        return FileResponse(document.file, content_type=content_type, as_attachment=False, filename=document.original_name)
 
