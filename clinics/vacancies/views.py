@@ -1,5 +1,8 @@
 """Vacancy API views for clinics, candidates and operations."""
+from datetime import date
+
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -12,6 +15,13 @@ from clinics.models import ClinicProfile
 from clinics.vacancies.models import Vacancy
 
 User = get_user_model()
+
+
+def close_expired_vacancies():
+    Vacancy.objects.filter(
+        status=Vacancy.Status.PUBLISHED,
+        expiry_date__lt=timezone.localdate(),
+    ).update(status=Vacancy.Status.CLOSED)
 
 
 def clinic_only(request):
@@ -43,6 +53,7 @@ def vacancy_payload(vacancy):
         'salary': vacancy.salary,
         'description': vacancy.description,
         'status': vacancy.status,
+        'expiry_date': vacancy.expiry_date.isoformat() if vacancy.expiry_date else '',
         'clinic': vacancy.clinic.clinic_name,
         'clinic_id': vacancy.clinic_id,
         'posted': vacancy.created_at.strftime('%d %b %Y'),
@@ -64,6 +75,15 @@ def parse_vacancy(data, instance=None, *, clinic_verified=True):
     description = read_text(
         {'description': value('description')}, 'description', required=False, max_length=5000
     )
+    expiry_date_value = value('expiry_date')
+    if not expiry_date_value:
+        raise InputError('Choose an expiry date.', 'expiry_date')
+    try:
+        expiry_date = date.fromisoformat(str(expiry_date_value))
+    except (TypeError, ValueError):
+        raise InputError('Choose a valid expiry date.', 'expiry_date')
+    if expiry_date < timezone.localdate():
+        raise InputError('Expiry date cannot be in the past.', 'expiry_date')
 
     employment_type = value('employment_type') or Vacancy.EmploymentType.FULL_TIME
     if employment_type not in Vacancy.EmploymentType.values:
@@ -95,6 +115,7 @@ def parse_vacancy(data, instance=None, *, clinic_verified=True):
         'salary': salary,
         'description': description,
         'status': chosen_status,
+        'expiry_date': expiry_date,
     }
 
 
@@ -109,6 +130,7 @@ class ClinicVacancyListView(APIView):
         profile = getattr(request.user, 'clinic_profile', None)
         if profile is None:
             return Response({'vacancies': []})
+        close_expired_vacancies()
         vacancies = Vacancy.objects.filter(clinic=profile)
         return Response({'vacancies': [vacancy_payload(item) for item in vacancies]})
 
@@ -149,6 +171,9 @@ class ClinicVacancyDetailView(APIView):
                 {'detail': 'This vacancy belongs to another clinic.', 'code': 'not_allowed'},
                 status=status.HTTP_403_FORBIDDEN,
             )
+        if vacancy.status == Vacancy.Status.PUBLISHED and vacancy.expiry_date and vacancy.expiry_date < timezone.localdate():
+            vacancy.status = Vacancy.Status.CLOSED
+            vacancy.save(update_fields=['status', 'updated_at'])
         return vacancy, None
 
     def get(self, request, pk):
@@ -189,6 +214,7 @@ class CandidateVacancyListView(APIView):
         denied = candidate_only(request)
         if denied:
             return denied
+        close_expired_vacancies()
         queryset = (
             Vacancy.objects.filter(status=Vacancy.Status.PUBLISHED, clinic__is_verified=True)
             .select_related('clinic')
@@ -209,5 +235,6 @@ class OperationsVacancyListView(APIView):
         denied = operations_only(request)
         if denied:
             return denied
+        close_expired_vacancies()
         queryset = Vacancy.objects.all().select_related('clinic')
         return Response({'vacancies': [vacancy_payload(item) for item in queryset]})

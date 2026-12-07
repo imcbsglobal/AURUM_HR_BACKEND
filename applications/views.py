@@ -113,6 +113,11 @@ class CandidateApplyView(APIView):
         if denied:
             return denied
 
+        Vacancy.objects.filter(
+            status=Vacancy.Status.PUBLISHED,
+            expiry_date__lt=timezone.localdate(),
+        ).update(status=Vacancy.Status.CLOSED)
+
         vacancy = get_object_or_404(
             Vacancy.objects.select_related('clinic'),
             pk=pk,
@@ -336,6 +341,7 @@ def vacancy_public_payload(vacancy):
         'salary': vacancy.salary,
         'description': vacancy.description,
         'status': vacancy.status,
+        'expiry_date': vacancy.expiry_date.isoformat() if vacancy.expiry_date else '',
         'clinic': vacancy.clinic.clinic_name,
         'clinic_id': vacancy.clinic_id,
     }
@@ -346,6 +352,10 @@ class PublicClinicVacanciesView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request, clinic_id):
+        Vacancy.objects.filter(
+            status=Vacancy.Status.PUBLISHED,
+            expiry_date__lt=timezone.localdate(),
+        ).update(status=Vacancy.Status.CLOSED)
         clinic = get_object_or_404(ClinicProfile, pk=clinic_id)
         if not clinic.is_verified:
             return Response(
@@ -404,6 +414,10 @@ class PublicApplyView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request, vacancy_id):
+        Vacancy.objects.filter(
+            status=Vacancy.Status.PUBLISHED,
+            expiry_date__lt=timezone.localdate(),
+        ).update(status=Vacancy.Status.CLOSED)
         vacancy = get_object_or_404(
             Vacancy.objects.select_related('clinic'),
             pk=vacancy_id,

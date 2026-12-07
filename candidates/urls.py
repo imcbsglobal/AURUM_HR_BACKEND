@@ -6,6 +6,8 @@ from . import views
 urlpatterns = [
     path('profile/candidate/', views.CandidateProfileView.as_view(), name='candidate-profile'),
     path('profile/candidate/resume/', views.CandidateResumeView.as_view(), name='candidate-resume'),
+    path('profile/candidate/saved-jobs/', views.CandidateSavedJobsView.as_view(), name='candidate-saved-jobs'),
+    path('profile/candidate/saved-jobs/<int:vacancy_id>/', views.CandidateSavedJobDetailView.as_view(), name='candidate-saved-job-detail'),
     path('operations/candidates/<int:user_id>/resume/', views.CandidateResumeFileView.as_view(), name='candidate-resume-file'),
     path('operations/candidates/', views.OperationsCandidatesView.as_view(), name='operations-candidates'),
 ]

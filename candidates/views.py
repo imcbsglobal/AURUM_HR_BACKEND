@@ -16,7 +16,9 @@ from rest_framework.views import APIView
 from authentication.permissions import candidate_only, operations_only
 from authentication.services import ensure_profile, profile_payload
 from authentication.validation import InputError, input_data, invalid_input, read_text
-from candidates.models import CandidateProfile
+from clinics.vacancies.models import Vacancy
+from clinics.vacancies.views import vacancy_payload
+from candidates.models import CandidateProfile, SavedJob
 from candidates.resume import ResumeError, extract_text, parse_resume
 
 logger = logging.getLogger(__name__)
@@ -201,6 +203,68 @@ class CandidateResumeFileView(APIView):
         profile.resume.open('rb')
         content_type = mimetypes.guess_type(profile.resume_name or profile.resume.name)[0] or 'application/octet-stream'
         return FileResponse(profile.resume, content_type=content_type, as_attachment=False, filename=profile.resume_name or 'resume')
+
+
+class CandidateSavedJobsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _deny(self, request):
+        return candidate_only(request)
+
+    def get(self, request):
+        denied = self._deny(request)
+        if denied:
+            return denied
+        saved_jobs = (
+            SavedJob.objects.filter(
+                candidate=request.user,
+                vacancy__status=Vacancy.Status.PUBLISHED,
+                vacancy__clinic__is_verified=True,
+            )
+            .select_related('vacancy__clinic')
+        )
+        return Response({
+            'vacancies': [vacancy_payload(item.vacancy) for item in saved_jobs],
+            'saved_ids': [item.vacancy_id for item in saved_jobs],
+        })
+
+    def post(self, request):
+        denied = self._deny(request)
+        if denied:
+            return denied
+        data = input_data(request)
+        try:
+            vacancy_id = int(data.get('vacancy_id'))
+        except (TypeError, ValueError):
+            return invalid_input(InputError('Choose a valid job to save.', 'vacancy_id'))
+
+        vacancy = (
+            Vacancy.objects.filter(
+                pk=vacancy_id,
+                status=Vacancy.Status.PUBLISHED,
+                clinic__is_verified=True,
+            )
+            .select_related('clinic')
+            .first()
+        )
+        if vacancy is None:
+            return Response(
+                {'detail': 'This job is no longer available.', 'code': 'vacancy_not_found'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        saved_job, _ = SavedJob.objects.get_or_create(candidate=request.user, vacancy=vacancy)
+        return Response({'saved': True, 'vacancy': vacancy_payload(saved_job.vacancy)})
+
+
+class CandidateSavedJobDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, vacancy_id):
+        denied = candidate_only(request)
+        if denied:
+            return denied
+        SavedJob.objects.filter(candidate=request.user, vacancy_id=vacancy_id).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 class OperationsCandidatesView(APIView):
     permission_classes = [IsAuthenticated]

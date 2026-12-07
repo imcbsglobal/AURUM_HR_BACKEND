@@ -30,3 +30,23 @@ class CandidateProfile(models.Model):
 
     def __str__(self):
         return self.full_name
+
+
+class SavedJob(models.Model):
+    """A vacancy bookmarked by a candidate for later review."""
+    candidate = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='saved_jobs'
+    )
+    vacancy = models.ForeignKey(
+        'clinics.Vacancy', on_delete=models.CASCADE, related_name='saved_by_candidates'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(fields=['candidate', 'vacancy'], name='unique_candidate_saved_job'),
+        ]
+
+    def __str__(self):
+        return f'{self.candidate_id}:{self.vacancy_id}'
