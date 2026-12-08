@@ -1,4 +1,7 @@
 """Clinic operations directory."""
+import re
+
+from django.db import transaction
 from rest_framework import status
 from django.contrib.auth import get_user_model
 from django.http import FileResponse
@@ -14,6 +17,7 @@ from authentication.validation import InputError, invalid_input, read_text
 from clinics.models import ClinicDocument, ClinicProfile
 
 User = get_user_model()
+EMAIL_PATTERN = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
 
 
 def clinic_document_payload(document, request):
@@ -45,6 +49,7 @@ def clinic_directory_payload(user, request=None):
         'rejection_reason': profile.rejection_reason,
         'joined': profile.created_at.strftime('%d %b %Y'),
         'username': user.username,
+        'operations_managed': profile.operations_managed,
         'last_login': user.last_login.isoformat() if user.last_login else None,
         'documents': [clinic_document_payload(doc, request) for doc in profile.documents.all()] if request else [],
     }
@@ -67,6 +72,146 @@ class OperationsClinicsView(APIView):
             if (payload := clinic_directory_payload(user, request)) is not None
         ]
         return Response({'clinics': clinics})
+
+    def post(self, request):
+        denied = operations_only(request)
+        if denied:
+            return denied
+        data = request.data or {}
+        try:
+            clinic_name = read_text(data, 'clinic_name', max_length=140)
+            contact_name = read_text(data, 'contact_name', required=False, max_length=120)
+            username = read_text(data, 'username', required=False, max_length=150)
+            email = read_text(data, 'email', max_length=254).lower()
+            password = read_text(data, 'password', max_length=128)
+            phone = read_text(data, 'phone', required=False, max_length=24)
+            address = read_text(data, 'address', required=False, max_length=240)
+            city = read_text(data, 'city', required=False, max_length=80)
+            licence_number = read_text(data, 'licence_number', required=False, max_length=60)
+        except InputError as exc:
+            return invalid_input(exc)
+
+        if len(password) < 8:
+            return invalid_input(InputError('Password must be at least 8 characters.', 'password'))
+        if not EMAIL_PATTERN.match(email):
+            return invalid_input(InputError('Enter a valid Google/email address.', 'email'))
+        if not username:
+            username = re.sub(r'[^a-zA-Z0-9._-]+', '', email.split('@')[0])[:140] or 'clinic'
+            base_username = username
+            counter = 2
+            while User.objects.filter(username__iexact=username).exists():
+                suffix = str(counter)
+                username = f'{base_username[:150 - len(suffix)]}{suffix}'
+                counter += 1
+        if User.objects.filter(username__iexact=username).exists():
+            return invalid_input(InputError('That username is already in use.', 'username', 'username_taken'))
+        if User.objects.filter(email__iexact=email).exists():
+            return invalid_input(InputError('That email is already registered.', 'email', 'email_taken'))
+
+        with transaction.atomic():
+            first_name, _, last_name = contact_name.partition(' ')
+            user = User.objects.create_user(
+                username=username,
+                email=email,
+                password=password,
+                role=User.Role.CLINIC,
+                first_name=first_name,
+                last_name=last_name,
+                email_verified=False,
+            )
+            profile = ClinicProfile.objects.create(
+                user=user,
+                clinic_name=clinic_name,
+                contact_name=contact_name,
+                phone=phone,
+                address=address,
+                city=city,
+                licence_number=licence_number,
+                operations_managed=True,
+                verification_status=ClinicProfile.Verification.VERIFIED,
+                is_verified=True,
+            )
+
+        return Response(clinic_directory_payload(user, request), status=status.HTTP_201_CREATED)
+
+
+class OperationsClinicManageView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, user_id):
+        denied = operations_only(request)
+        if denied:
+            return denied
+        user = User.objects.filter(
+            id=user_id,
+            role=User.Role.CLINIC,
+            is_staff=False,
+            is_superuser=False,
+        ).first()
+        if user is None or not getattr(user, 'clinic_profile', None) or not user.clinic_profile.operations_managed:
+            return Response(
+                {'detail': 'Only manually created clinic accounts can be deleted.', 'code': 'not_found'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        # User deletion cascades the clinic profile, vacancies, applications,
+        # documents and the clinic's authentication tokens via their FKs.
+        user.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def patch(self, request, user_id):
+        denied = operations_only(request)
+        if denied:
+            return denied
+        user = User.objects.filter(
+            id=user_id,
+            role=User.Role.CLINIC,
+            is_staff=False,
+            is_superuser=False,
+        ).select_related('clinic_profile').first()
+        if user is None or not hasattr(user, 'clinic_profile') or not user.clinic_profile.operations_managed:
+            return Response(
+                {'detail': 'Only manually created clinic accounts can be edited.', 'code': 'not_found'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        data = request.data or {}
+        field_limits = {
+            'clinic_name': 140, 'contact_name': 120, 'phone': 24,
+            'address': 240, 'city': 80, 'licence_number': 60,
+        }
+        try:
+            values = {
+                field: read_text(data, field, required=field == 'clinic_name', max_length=limit)
+                for field, limit in field_limits.items()
+            }
+            email = read_text(data, 'email', max_length=254).lower()
+            password = read_text(data, 'password', required=False, max_length=128)
+        except InputError as exc:
+            return invalid_input(exc)
+        if not EMAIL_PATTERN.match(email):
+            return invalid_input(InputError('Enter a valid Google/email address.', 'email'))
+        if password and len(password) < 8:
+            return invalid_input(InputError('Password must be at least 8 characters.', 'password'))
+        if User.objects.filter(email__iexact=email).exclude(id=user.id).exists():
+            return invalid_input(InputError('That email is already registered.', 'email', 'email_taken'))
+
+        first_name, _, last_name = values['contact_name'].partition(' ')
+        email_changed = user.email.lower() != email
+        user.email = email
+        user.first_name = first_name
+        user.last_name = last_name
+        if email_changed:
+            # A changed email must be linked to its new Google account on the
+            # next Google sign-in, rather than retaining the old Google subject.
+            user.google_sub = None
+            user.email_verified = False
+        if password:
+            user.set_password(password)
+        user.save(update_fields=['email', 'first_name', 'last_name', 'google_sub', 'email_verified', 'password'])
+        profile = user.clinic_profile
+        for field, value in values.items():
+            setattr(profile, field, value)
+        profile.save(update_fields=list(values))
+        return Response(clinic_directory_payload(user, request))
 
 
 class OperationsClinicVerificationView(APIView):
@@ -192,6 +337,11 @@ class ClinicDocumentsView(APIView):
         profile = self._profile(request)
         if profile is None:
             return Response({'detail': 'Clinic profile not found.', 'code': 'not_found'}, status=status.HTTP_404_NOT_FOUND)
+        if profile.is_verified or profile.verification_status == ClinicProfile.Verification.VERIFIED:
+            return Response(
+                {'detail': 'Verification documents are locked after clinic verification.', 'code': 'documents_locked'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         files = request.FILES.getlist('documents')
         if not files:
             return Response({'detail': 'Choose at least one PDF or image.', 'code': 'missing_documents'}, status=status.HTTP_400_BAD_REQUEST)
@@ -209,6 +359,11 @@ class ClinicDocumentsView(APIView):
         profile = self._profile(request)
         if profile is None:
             return Response({'detail': 'Clinic profile not found.', 'code': 'not_found'}, status=status.HTTP_404_NOT_FOUND)
+        if profile.is_verified or profile.verification_status == ClinicProfile.Verification.VERIFIED:
+            return Response(
+                {'detail': 'Verification documents are locked after clinic verification.', 'code': 'documents_locked'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         document = profile.documents.filter(id=request.data.get('id')).first()
         if document is None:
             return Response({'detail': 'Document not found.', 'code': 'not_found'}, status=status.HTTP_404_NOT_FOUND)

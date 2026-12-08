@@ -7,6 +7,11 @@ from .vacancies import views as vacancy_views
 urlpatterns = [
     path('operations/clinics/', views.OperationsClinicsView.as_view(), name='operations-clinics'),
     path(
+        'operations/clinics/<int:user_id>/',
+        views.OperationsClinicManageView.as_view(),
+        name='operations-clinic-manage',
+    ),
+    path(
         'operations/clinics/<int:user_id>/verification/',
         views.OperationsClinicVerificationView.as_view(),
         name='operations-clinic-verification',

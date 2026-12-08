@@ -24,6 +24,10 @@ class ClinicProfile(models.Model):
     rejection_reason = models.TextField(blank=True)
     is_verified = models.BooleanField(default=False)
     qr_enabled = models.BooleanField(default=True)
+    operations_managed = models.BooleanField(
+        default=False,
+        help_text='Created manually by AURUM operations and editable from the operations console.',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
