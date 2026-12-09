@@ -53,7 +53,18 @@ INSTALLED_APPS = [
     'candidates',
     'clinics',
     'applications',
+    'licensing',
 ]
+
+LICENSE_API_URL = os.environ.get(
+    'LICENSE_API_URL',
+    'https://activate.imcbs.com/mobileapp/api/project/customdev/',
+).strip()
+LICENSE_API_TIMEOUT = float(os.environ.get('LICENSE_API_TIMEOUT', '8'))
+LICENSE_CUSTOMER_NAME = os.environ.get('LICENSE_CUSTOMER_NAME', 'Aurum').strip()
+LICENSE_CLIENT_ID = os.environ.get(
+    'LICENSE_CLIENT_ID', 'hiringaurum@gmail.com'
+).strip()
 
 R2_BUCKET = os.environ.get('CLOUDFLARE_R2_BUCKET', '').strip()
 R2_ENDPOINT = os.environ.get('CLOUDFLARE_R2_BUCKET_ENDPOINT', '').strip()
