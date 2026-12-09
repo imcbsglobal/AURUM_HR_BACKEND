@@ -130,6 +130,17 @@ class CandidateApplyView(APIView):
                 {'detail': 'Complete your profile before applying.', 'code': 'profile_required'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if not profile.resume:
+            return Response(
+                {'detail': 'Upload your CV before applying.', 'code': 'resume_required'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not (profile.full_name and profile.phone and profile.specialty
+                and profile.education and profile.details_confirmed):
+            return Response(
+                {'detail': 'Save and confirm your candidate details before applying.', 'code': 'profile_required'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         existing = Application.objects.filter(vacancy=vacancy, candidate=request.user).first()
         if existing:
