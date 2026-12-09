@@ -1,9 +1,11 @@
 """Candidate self-service profile and operations candidate directory."""
 import logging
 import mimetypes
+import re
 from urllib.parse import quote
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.http import FileResponse
 from django.urls import reverse
 from django.utils import timezone
@@ -283,3 +285,59 @@ class OperationsCandidatesView(APIView):
             if (payload := candidate_directory_payload(user, request)) is not None
         ]
         return Response({'candidates': candidates})
+
+    def post(self, request):
+        denied = operations_only(request)
+        if denied:
+            return denied
+
+        data = request.data or {}
+        try:
+            full_name = read_text(data, 'full_name', max_length=120)
+            email = read_text(data, 'email', max_length=254).lower()
+            password = read_text(data, 'password', max_length=128)
+            phone = read_text(data, 'phone', required=False, max_length=24)
+            specialty = read_text(data, 'specialty', required=False, max_length=80)
+            location = read_text(data, 'location', required=False, max_length=120)
+            education = read_text(data, 'education', required=False, max_length=5000)
+            skills = read_text(data, 'skills', required=False, max_length=5000)
+        except InputError as exc:
+            return invalid_input(exc)
+
+        if not re.match(r'^[^\s@]+@[^\s@]+\.[^\s@]+$', email):
+            return invalid_input(InputError('Enter a valid email address.', 'email'))
+        if len(password) < 8:
+            return invalid_input(InputError('Password must be at least 8 characters.', 'password'))
+        if User.objects.filter(email__iexact=email).exists():
+            return invalid_input(InputError('That email is already registered.', 'email', 'email_taken'))
+
+        base_username = re.sub(r'[^a-zA-Z0-9._-]+', '', email.split('@')[0])[:120] or 'candidate'
+        username = base_username
+        counter = 2
+        while User.objects.filter(username__iexact=username).exists():
+            suffix = str(counter)
+            username = f'{base_username[:120 - len(suffix)]}{suffix}'
+            counter += 1
+
+        first_name, _, last_name = full_name.partition(' ')
+        with transaction.atomic():
+            user = User.objects.create_user(
+                username=username,
+                email=email,
+                password=password,
+                role=User.Role.CANDIDATE,
+                first_name=first_name,
+                last_name=last_name,
+                email_verified=False,
+            )
+            CandidateProfile.objects.create(
+                user=user,
+                full_name=full_name,
+                phone=phone,
+                specialty=specialty,
+                location=location,
+                education=education,
+                skills=skills,
+            )
+
+        return Response(candidate_directory_payload(user, request), status=status.HTTP_201_CREATED)
