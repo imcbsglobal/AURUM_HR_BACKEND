@@ -32,12 +32,7 @@ class UserManager(DjangoUserManager):
         return user
 
     def _unique_username(self, email):
-        base = (email or 'user').split('@')[0][:120] or 'user'
-        username, counter = base, 1
-        while self.model.objects.filter(username__iexact=username).exists():
-            counter += 1
-            username = f'{base[:120 - len(str(counter))]}{counter}'
-        return username
+        return email or 'user'
 
 
 class User(AbstractUser):

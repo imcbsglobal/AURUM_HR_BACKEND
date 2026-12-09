@@ -69,6 +69,18 @@ def parse_google(data):
             raise InputError('Enter a valid email address.', 'email')
         if data.get('password_confirmation') != details['password']:
             raise InputError('Passwords do not match.', 'password_confirmation')
+    elif role == User.Role.CANDIDATE:
+        details = {
+            'name': read_text(data, 'name', max_length=120),
+            'email': read_text(data, 'email', max_length=254).lower(),
+            'phone': read_text(data, 'phone', required=False, max_length=24),
+            'specialty': read_text(data, 'specialty', required=False, max_length=80),
+            'password': read_secret(data, 'password', min_length=8),
+        }
+        if not EMAIL_PATTERN.match(details['email']):
+            raise InputError('Enter a valid email address.', 'email')
+        if data.get('password_confirmation') != details['password']:
+            raise InputError('Passwords do not match.', 'password_confirmation')
     return credential, role, intent, details
 
 
@@ -214,8 +226,10 @@ class GoogleAuthView(APIView):
                         avatar_url=avatar,
                         password=password or generated_password,
                     )
-                    if generated_password:
-                        account_credentials = self._credentials(user.username, generated_password)
+                    if role == User.Role.CANDIDATE:
+                        account_credentials = self._credentials(
+                            user.username, password or generated_password
+                        )
             else:
                 if user.effective_role != role:
                     return Response(
@@ -274,6 +288,16 @@ class GoogleAuthView(APIView):
                 if clinic_details['phone'] and profile.phone != clinic_details['phone']:
                     profile.phone = clinic_details['phone']
                     fields.append('phone')
+                if fields:
+                    profile.save(update_fields=fields)
+            if clinic_details and role == User.Role.CANDIDATE:
+                profile = user.candidate_profile
+                fields = []
+                for field in ('phone', 'specialty'):
+                    value = clinic_details.get(field, '')
+                    if value and getattr(profile, field) != value:
+                        setattr(profile, field, value)
+                        fields.append(field)
                 if fields:
                     profile.save(update_fields=fields)
             token, _ = Token.objects.get_or_create(user=user)
@@ -340,12 +364,7 @@ class SignupView(APIView):
 
     @staticmethod
     def _unique_username(email):
-        base = (email.split('@')[0] or 'member')[:120]
-        candidate, counter = base, 1
-        while User.objects.filter(username__iexact=candidate).exists():
-            counter += 1
-            candidate = f'{base}{counter}'
-        return candidate
+        return email
 
     @staticmethod
     def _generated_password():
