@@ -311,13 +311,11 @@ class OperationsCandidatesView(APIView):
         if User.objects.filter(email__iexact=email).exists():
             return invalid_input(InputError('That email is already registered.', 'email', 'email_taken'))
 
-        base_username = re.sub(r'[^a-zA-Z0-9._-]+', '', email.split('@')[0])[:120] or 'candidate'
-        username = base_username
-        counter = 2
-        while User.objects.filter(username__iexact=username).exists():
-            suffix = str(counter)
-            username = f'{base_username[:120 - len(suffix)]}{suffix}'
-            counter += 1
+        if len(email) > 150:
+            return invalid_input(InputError('Email address must be 150 characters or fewer.', 'email'))
+        # Manual candidate accounts use the complete email as their username
+        # so the displayed credentials match the login identifier exactly.
+        username = email
 
         first_name, _, last_name = full_name.partition(' ')
         with transaction.atomic():

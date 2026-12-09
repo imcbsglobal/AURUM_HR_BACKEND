@@ -95,14 +95,11 @@ class OperationsClinicsView(APIView):
             return invalid_input(InputError('Password must be at least 8 characters.', 'password'))
         if not EMAIL_PATTERN.match(email):
             return invalid_input(InputError('Enter a valid Google/email address.', 'email'))
-        if not username:
-            username = re.sub(r'[^a-zA-Z0-9._-]+', '', email.split('@')[0])[:140] or 'clinic'
-            base_username = username
-            counter = 2
-            while User.objects.filter(username__iexact=username).exists():
-                suffix = str(counter)
-                username = f'{base_username[:150 - len(suffix)]}{suffix}'
-                counter += 1
+        if len(email) > 150:
+            return invalid_input(InputError('Email address must be 150 characters or fewer.', 'email'))
+        # Manual clinic accounts use the complete email as their username so
+        # the credentials shown to the operator match the login identifier.
+        username = email
         if User.objects.filter(username__iexact=username).exists():
             return invalid_input(InputError('That username is already in use.', 'username', 'username_taken'))
         if User.objects.filter(email__iexact=email).exists():
