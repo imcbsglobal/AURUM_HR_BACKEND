@@ -56,7 +56,13 @@ def parse_google(data):
     if intent not in ('signin', 'register'):
         intent = 'register'
 
+    # A Google sign-in only needs the credential and role. Registration may
+    # include profile/password fields, but requiring those fields on sign-in
+    # prevents manually-created accounts from being linked to Google.
     details = {}
+    if intent == 'signin':
+        return credential, role, intent, details
+
     if role == User.Role.CLINIC and data.get('clinic_name'):
         details = {
             'clinic_name': read_text(data, 'clinic_name', max_length=140),
@@ -69,7 +75,9 @@ def parse_google(data):
             raise InputError('Enter a valid email address.', 'email')
         if data.get('password_confirmation') != details['password']:
             raise InputError('Passwords do not match.', 'password_confirmation')
-    elif role == User.Role.CANDIDATE:
+    elif role == User.Role.CANDIDATE and any(
+        field in data for field in ('name', 'email', 'phone', 'specialty', 'password')
+    ):
         details = {
             'name': read_text(data, 'name', max_length=120),
             'email': read_text(data, 'email', max_length=254).lower(),

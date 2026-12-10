@@ -125,6 +125,26 @@ class GoogleAuthTests(TestCase):
         self.assertEqual(User.objects.filter(email='anjali@example.com').count(), 1)
 
     @patch('authentication.views.verify_google_credential', return_value=GOOGLE_PAYLOAD)
+    def test_manual_candidate_can_sign_in_with_google_and_is_linked(self, _verify):
+        user = User.objects.create_user(
+            username='anjali@example.com', email='anjali@example.com',
+            password='manual-pass-1', role=User.Role.CANDIDATE,
+        )
+        CandidateProfile.objects.create(user=user, full_name='Anjali Manual')
+
+        response = self.client.post(
+            '/api/auth/google/',
+            {'credential': 'm' * 40, 'role': 'candidate', 'intent': 'signin'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        user.refresh_from_db()
+        self.assertEqual(user.google_sub, GOOGLE_PAYLOAD['sub'])
+        self.assertEqual(user.candidate_profile.full_name, 'Anjali Manual')
+
+
+    @patch('authentication.views.verify_google_credential', return_value=GOOGLE_PAYLOAD)
     def test_role_mismatch_is_rejected(self, _verify):
         User.objects.create(email='anjali@example.com', username='anjali',
                             role='candidate', google_sub='google-sub-123456')

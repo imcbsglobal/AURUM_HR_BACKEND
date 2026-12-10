@@ -61,6 +61,7 @@ class ApplicationApiTests(TestCase):
             location='Kochi',
             summary='Clinical dentist',
             details_confirmed=True,
+            is_verified=True,
         )
         self.profile.resume.save('anjali-cv.txt', ContentFile(b'ANJALI CV'), save=True)
         self.vacancy = Vacancy.objects.create(clinic=self.clinic, **VACANCY)
@@ -117,6 +118,14 @@ class ApplicationApiTests(TestCase):
         self.authenticate(self.candidate_user)
         response = self.client.post(f'/api/vacancies/{draft.id}/apply/')
         self.assertEqual(response.status_code, 404)
+
+    def test_unverified_candidate_cannot_apply(self):
+        self.profile.is_verified = False
+        self.profile.save(update_fields=['is_verified'])
+        self.authenticate(self.candidate_user)
+        response = self.client.post(f'/api/vacancies/{self.vacancy.id}/apply/')
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()['code'], 'candidate_not_verified')
 
     def test_operations_can_list_and_share_applications(self):
         self.authenticate(self.candidate_user)

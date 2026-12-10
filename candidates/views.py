@@ -49,7 +49,10 @@ def candidate_directory_payload(user, request=None):
         'education': profile.education,
         'skills': profile.skills,
         'summary': profile.summary,
-        'status': 'Verified' if profile.is_verified else 'Pending',
+        'status': (
+            'Verified' if profile.is_verified and profile.verification_status == CandidateProfile.Verification.PENDING
+            else profile.verification_status
+        ),
         'joined': profile.created_at.strftime('%d %b %Y'),
         'details_confirmed': profile.details_confirmed,
         'resume_name': profile.resume_name,
@@ -286,6 +289,70 @@ class OperationsCandidatesView(APIView):
         ]
         return Response({'candidates': candidates})
 
+    def patch(self, request, user_id):
+        denied = operations_only(request)
+        if denied:
+            return denied
+        profile = CandidateProfile.objects.filter(
+            user_id=user_id,
+            user__role=User.Role.CANDIDATE,
+            user__is_staff=False,
+            user__is_superuser=False,
+        ).select_related('user').first()
+        if profile is None:
+            return Response({'detail': 'Candidate not found.'}, status=status.HTTP_404_NOT_FOUND)
+        data = request.data or {}
+        next_status = data.get('status')
+        if next_status is not None and next_status not in ('Pending', 'Verified', 'Rejected'):
+            return Response(
+                {'detail': 'Status must be Pending, Verified, or Rejected.', 'code': 'invalid_status'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        fields = []
+        user_fields = []
+        password = str(data.get('password') or '').strip()
+        if password:
+            if len(password) < 8:
+                return invalid_input(InputError('Password must be at least 8 characters.', 'password'))
+            profile.user.set_password(password)
+            user_fields.append('password')
+        for field, max_length in {
+            'full_name': 120, 'phone': 24, 'specialty': 80, 'registration_number': 60,
+            'location': 120, 'education': 5000, 'skills': 5000, 'summary': 5000,
+        }.items():
+            if field in data:
+                setattr(profile, field, read_text(data, field, required=field == 'full_name', max_length=max_length))
+                fields.append(field)
+        if 'experience_years' in data:
+            try:
+                profile.experience_years = int(data.get('experience_years') or 0)
+            except (TypeError, ValueError):
+                return invalid_input(InputError('Experience must be a whole number.', 'experience_years'))
+            if not 0 <= profile.experience_years <= 50:
+                return invalid_input(InputError('Experience must be between 0 and 50 years.', 'experience_years'))
+            fields.append('experience_years')
+        if next_status is not None:
+            profile.is_verified = next_status == 'Verified'
+            profile.verification_status = next_status
+            fields.extend(['is_verified', 'verification_status'])
+        if fields:
+            profile.save(update_fields=list(dict.fromkeys(fields)))
+        if user_fields:
+            profile.user.save(update_fields=user_fields)
+        return Response(candidate_directory_payload(profile.user, request))
+
+    def delete(self, request, user_id):
+        denied = operations_only(request)
+        if denied:
+            return denied
+        user = User.objects.filter(
+            id=user_id, role=User.Role.CANDIDATE, is_staff=False, is_superuser=False
+        ).first()
+        if user is None:
+            return Response({'detail': 'Candidate not found.'}, status=status.HTTP_404_NOT_FOUND)
+        user.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
     def post(self, request):
         denied = operations_only(request)
         if denied:
@@ -293,7 +360,7 @@ class OperationsCandidatesView(APIView):
 
         data = request.data or {}
         try:
-            full_name = read_text(data, 'full_name', max_length=120)
+            full_name = read_text(data, 'full_name', required=True, max_length=120)
             email = read_text(data, 'email', max_length=254).lower()
             password = read_text(data, 'password', max_length=128)
             phone = read_text(data, 'phone', required=False, max_length=24)

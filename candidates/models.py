@@ -4,6 +4,16 @@ from django.db import models
 
 
 class CandidateProfile(models.Model):
+    class Verification(models.TextChoices):
+        PENDING = 'Pending', 'Pending'
+        VERIFIED = 'Verified', 'Verified'
+        REJECTED = 'Rejected', 'Rejected'
+
+    class Verification(models.TextChoices):
+        PENDING = 'Pending', 'Pending'
+        VERIFIED = 'Verified', 'Verified'
+        REJECTED = 'Rejected', 'Rejected'
+
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='candidate_profile'
     )
@@ -22,6 +32,12 @@ class CandidateProfile(models.Model):
     resume_suggestions = models.JSONField(default=dict, blank=True)
     details_confirmed = models.BooleanField(default=False)
     is_verified = models.BooleanField(default=False)
+    verification_status = models.CharField(
+        max_length=10, choices=Verification.choices, default=Verification.PENDING
+    )
+    verification_status = models.CharField(
+        max_length=10, choices=Verification.choices, default=Verification.PENDING
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -40,6 +40,10 @@ def profile_payload(user):
             'is_complete': bool(profile.full_name and profile.phone and profile.specialty
                                 and profile.education and profile.details_confirmed),
             'is_verified': profile.is_verified,
+            'verification_status': (
+                'Verified' if profile.is_verified and profile.verification_status == CandidateProfile.Verification.PENDING
+                else profile.verification_status
+            ),
         }
     return None
 

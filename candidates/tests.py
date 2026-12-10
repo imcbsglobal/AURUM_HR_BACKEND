@@ -182,3 +182,16 @@ class OperationsCandidateDirectoryTests(TestCase):
         self.client.force_authenticate(self.candidate)
         response = self.client.get('/api/operations/candidates/')
         self.assertEqual(response.status_code, 403)
+
+    def test_operations_requires_candidate_name_when_creating_account(self):
+        self.client.force_authenticate(self.operations)
+        response = self.client.post(
+            '/api/operations/candidates/',
+            {
+                'email': 'new@example.com',
+                'password': 'temporary-pass',
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['field'], 'full_name')

@@ -130,6 +130,11 @@ class CandidateApplyView(APIView):
                 {'detail': 'Complete your profile before applying.', 'code': 'profile_required'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if not profile.is_verified:
+            return Response(
+                {'detail': 'Your candidate profile must be verified before applying.', 'code': 'candidate_not_verified'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         if not profile.resume:
             return Response(
                 {'detail': 'Upload your CV before applying.', 'code': 'resume_required'},
