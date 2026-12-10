@@ -44,3 +44,30 @@ class LicenseServiceTests(SimpleTestCase):
 
         self.assertFalse(fetch_license_status()['licensed'])
 
+    @patch('licensing.services.requests.get')
+    def test_active_license_accepts_nested_payload_and_string_boolean(self, get):
+        get.return_value.json.return_value = {
+            'success': 'true',
+            'data': {
+                'customers': [{
+                    'customerName': 'Aurum',
+                    'clientId': 'hiringaurum@gmail.com',
+                    'status': 'ACTIVE',
+                    'licenseValidity': {'isExpired': 'false'},
+                }],
+            },
+        }
+
+        self.assertTrue(fetch_license_status()['licensed'])
+
+    @patch('licensing.services.requests.get')
+    def test_single_active_project_record_does_not_require_identifiers(self, get):
+        get.return_value.json.return_value = {
+            'customers': [{
+                'status': 'Active',
+                'license_validity': {'is_expired': False},
+            }],
+        }
+
+        self.assertTrue(fetch_license_status()['licensed'])
+
