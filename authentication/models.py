@@ -4,6 +4,23 @@ from django.contrib.auth.models import AbstractUser, Group, Permission, UserMana
 from django.db import models
 
 
+class VerificationSettings(models.Model):
+    class Mode(models.TextChoices):
+        MANUAL = 'manual', 'Manual'
+        AUTOMATIC = 'automatic', 'Automatic'
+
+    clinic_verification_mode = models.CharField(
+        max_length=10, choices=Mode.choices, default=Mode.MANUAL
+    )
+    candidate_verification_mode = models.CharField(
+        max_length=10, choices=Mode.choices, default=Mode.MANUAL
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'accounts_verificationsettings'
+
+
 class UserManager(DjangoUserManager):
     def create_superuser(self, username, email=None, password=None, **extra_fields):
         extra_fields.setdefault('role', 'operations')

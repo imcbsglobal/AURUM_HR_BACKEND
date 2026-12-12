@@ -24,17 +24,20 @@ def main():
     if not superuser_count:
         raise RuntimeError("Aborted: no superuser exists.")
 
-    non_superuser_ids = list(
-        User.objects.filter(is_superuser=False).values_list("id", flat=True)
+    target_users = User.objects.filter(
+        is_superuser=False,
+        role__in=[User.Role.CANDIDATE, User.Role.CLINIC],
     )
+    target_user_ids = list(target_users.values_list("id", flat=True))
     before = {
-        "non_superuser_users": len(non_superuser_ids),
+        "candidate_users": target_users.filter(role=User.Role.CANDIDATE).count(),
+        "clinic_users": target_users.filter(role=User.Role.CLINIC).count(),
         "clinics": ClinicProfile.objects.count(),
         "candidates": CandidateProfile.objects.count(),
         "documents": ClinicDocument.objects.count(),
         "vacancies": Vacancy.objects.count(),
         "applications": Application.objects.count(),
-        "tokens": Token.objects.filter(user_id__in=non_superuser_ids).count(),
+        "tokens": Token.objects.filter(user_id__in=target_user_ids).count(),
     }
 
     with transaction.atomic():
@@ -52,9 +55,8 @@ def main():
         ClinicDocument.objects.all().delete()
         CandidateProfile.objects.all().delete()
         ClinicProfile.objects.all().delete()
-        Token.objects.filter(user_id__in=non_superuser_ids).delete()
-        User.objects.filter(is_superuser=False).delete()
-        Session.objects.all().delete()
+        Token.objects.filter(user_id__in=target_user_ids).delete()
+        target_users.delete()
 
     print({
         "deleted": before,

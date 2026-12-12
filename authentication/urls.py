@@ -11,4 +11,5 @@ urlpatterns = [
     path('auth/login/', views.LoginView.as_view(), name='login'),
     path('auth/me/', views.MeView.as_view(), name='me'),
     path('auth/logout/', views.LogoutView.as_view(), name='logout'),
+    path('operations/settings/verification/', views.VerificationSettingsView.as_view(), name='verification-settings'),
 ]

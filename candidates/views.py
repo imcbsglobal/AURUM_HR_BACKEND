@@ -16,6 +16,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from authentication.permissions import candidate_only, operations_only
+from authentication.services import apply_verification_mode
 from authentication.services import ensure_profile, profile_payload
 from authentication.validation import InputError, input_data, invalid_input, read_text
 from clinics.vacancies.models import Vacancy
@@ -54,6 +55,7 @@ def candidate_directory_payload(user, request=None):
             else profile.verification_status
         ),
         'joined': profile.created_at.strftime('%d %b %Y'),
+        'operations_managed': profile.operations_managed,
         'details_confirmed': profile.details_confirmed,
         'resume_name': profile.resume_name,
         'resume_url': candidate_resume_url(user, request) if profile.resume and request else '',
@@ -308,6 +310,12 @@ class OperationsCandidatesView(APIView):
                 {'detail': 'Status must be Pending, Verified, or Rejected.', 'code': 'invalid_status'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        editable_fields = {
+            'full_name', 'phone', 'specialty', 'registration_number',
+            'location', 'education', 'skills', 'summary', 'experience_years', 'password',
+        }
+        if not profile.operations_managed and editable_fields.intersection(data):
+            return Response({'detail': 'Only manually created candidate accounts can be edited.', 'code': 'not_found'}, status=status.HTTP_404_NOT_FOUND)
         fields = []
         user_fields = []
         password = str(data.get('password') or '').strip()
@@ -350,6 +358,8 @@ class OperationsCandidatesView(APIView):
         ).first()
         if user is None:
             return Response({'detail': 'Candidate not found.'}, status=status.HTTP_404_NOT_FOUND)
+        if not getattr(user, 'candidate_profile', None) or not user.candidate_profile.operations_managed:
+            return Response({'detail': 'Only manually created candidate accounts can be deleted.', 'code': 'not_found'}, status=status.HTTP_404_NOT_FOUND)
         user.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -403,6 +413,8 @@ class OperationsCandidatesView(APIView):
                 location=location,
                 education=education,
                 skills=skills,
+                operations_managed=True,
             )
+            apply_verification_mode(user)
 
         return Response(candidate_directory_payload(user, request), status=status.HTTP_201_CREATED)

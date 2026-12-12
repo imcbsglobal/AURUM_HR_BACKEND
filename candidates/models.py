@@ -31,6 +31,10 @@ class CandidateProfile(models.Model):
     resume_uploaded_at = models.DateTimeField(blank=True, null=True)
     resume_suggestions = models.JSONField(default=dict, blank=True)
     details_confirmed = models.BooleanField(default=False)
+    operations_managed = models.BooleanField(
+        default=False,
+        help_text='Created manually by AURUM operations and editable from the operations console.',
+    )
     is_verified = models.BooleanField(default=False)
     verification_status = models.CharField(
         max_length=10, choices=Verification.choices, default=Verification.PENDING

@@ -18,7 +18,9 @@ from rest_framework.views import APIView
 from django.utils import timezone
 
 from authentication.google import GoogleAuthError, google_login_enabled, verify_google_credential
-from authentication.services import auth_payload, ensure_profile, split_name, user_payload
+from authentication.models import VerificationSettings
+from authentication.permissions import operations_only
+from authentication.services import apply_verification_mode, auth_payload, ensure_profile, split_name, user_payload
 from authentication.validation import InputError, input_data, invalid_input, read_secret, read_text
 from candidates.models import CandidateProfile
 from clinics.models import ClinicProfile
@@ -29,6 +31,13 @@ User = get_user_model()
 
 EMAIL_PATTERN = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
 GOOGLE_ROLES = (User.Role.CLINIC, User.Role.CANDIDATE)
+
+
+def verification_settings_payload(config):
+    return {
+        'clinic_verification': config.clinic_verification_mode,
+        'candidate_verification': config.candidate_verification_mode,
+    }
 
 
 class LoginThrottle(AnonRateThrottle):
@@ -308,6 +317,7 @@ class GoogleAuthView(APIView):
                         fields.append(field)
                 if fields:
                     profile.save(update_fields=fields)
+            apply_verification_mode(user)
             token, _ = Token.objects.get_or_create(user=user)
 
         logger.info('Google sign-in: %s as %s', google_email, role)
@@ -361,6 +371,7 @@ class SignupView(APIView):
                     registration_number=values['registration_number'],
                 )
 
+            apply_verification_mode(user)
             token, _ = Token.objects.get_or_create(user=user)
 
         credentials = (
@@ -424,6 +435,7 @@ class LoginView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        apply_verification_mode(user)
         token, _ = Token.objects.get_or_create(user=user)
         return Response(auth_payload(user, token), status=status.HTTP_200_OK)
 
@@ -441,6 +453,47 @@ class LogoutView(APIView):
     def post(self, request):
         Token.objects.filter(user=request.user).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class VerificationSettingsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def _config(self, request):
+        denied = operations_only(request)
+        if denied:
+            return None, denied
+        config, _ = VerificationSettings.objects.get_or_create(pk=1)
+        return config, None
+
+    def get(self, request):
+        config, denied = self._config(request)
+        if denied:
+            return denied
+        return Response(verification_settings_payload(config))
+
+    def patch(self, request):
+        config, denied = self._config(request)
+        if denied:
+            return denied
+        data = request.data or {}
+        fields = []
+        for key, field in (
+            ('clinic_verification', 'clinic_verification_mode'),
+            ('candidate_verification', 'candidate_verification_mode'),
+        ):
+            if key not in data:
+                continue
+            value = str(data.get(key) or '').strip().lower()
+            if value not in VerificationSettings.Mode.values:
+                return Response(
+                    {'detail': 'Verification mode must be automatic or manual.', 'code': 'invalid_mode', 'field': key},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            setattr(config, field, value)
+            fields.append(field)
+        if fields:
+            config.save(update_fields=[*fields, 'updated_at'])
+        return Response(verification_settings_payload(config))
 
 
 @api_view(['GET'])

@@ -1,6 +1,31 @@
 """Response shaping and profile helpers shared across the role apps."""
 from clinics.models import ClinicProfile
 from candidates.models import CandidateProfile
+from authentication.models import VerificationSettings
+
+
+def apply_verification_mode(user):
+    """Apply the configured verification mode when an account is created or logs in."""
+    role = user.effective_role
+    if role == user.Role.CLINIC:
+        mode = VerificationSettings.objects.first()
+        if not mode or mode.clinic_verification_mode != VerificationSettings.Mode.AUTOMATIC:
+            return
+        profile = getattr(user, 'clinic_profile', None)
+        if profile:
+            profile.verification_status = ClinicProfile.Verification.VERIFIED
+            profile.is_verified = True
+            profile.rejection_reason = ''
+            profile.save(update_fields=['verification_status', 'is_verified', 'rejection_reason'])
+    elif role == user.Role.CANDIDATE:
+        mode = VerificationSettings.objects.first()
+        if not mode or mode.candidate_verification_mode != VerificationSettings.Mode.AUTOMATIC:
+            return
+        profile = getattr(user, 'candidate_profile', None)
+        if profile:
+            profile.verification_status = CandidateProfile.Verification.VERIFIED
+            profile.is_verified = True
+            profile.save(update_fields=['verification_status', 'is_verified'])
 
 
 def profile_payload(user):

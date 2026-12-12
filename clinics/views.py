@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from authentication.permissions import operations_only
+from authentication.services import apply_verification_mode
 from authentication.validation import InputError, invalid_input, read_text
 from clinics.models import ClinicDocument, ClinicProfile
 
@@ -125,9 +126,10 @@ class OperationsClinicsView(APIView):
                 city=city,
                 licence_number=licence_number,
                 operations_managed=True,
-                verification_status=ClinicProfile.Verification.VERIFIED,
-                is_verified=True,
+                verification_status=ClinicProfile.Verification.PENDING,
+                is_verified=False,
             )
+            apply_verification_mode(user)
 
         return Response(clinic_directory_payload(user, request), status=status.HTTP_201_CREATED)
 
